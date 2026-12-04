@@ -1,0 +1,12 @@
+# ライブラリと GitHub Actions の更新を毎週チェックして、自動で PR を作る
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
