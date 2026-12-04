@@ -1,17 +1,60 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 
-type DeviceRow = { name: string; kind: string; status: string }
+type DeviceRow = { name: string; kind: string }
 
-// 端末モードの仮画面（ステップ 4b でカメラと自動 heartbeat を追加する）
+// ---- 見張りの設定 ----
+const CHECK_MS = 500 // カメラ映像を調べる間隔
+const HEARTBEAT_MS = 10_000 // サーバーに「生きている」と知らせる間隔
+const DARK = 18 // 平均の明るさがこれ未満 → レンズが隠された
+const BRIGHT = 245 // これより上 → 強いライトで目つぶし
+const BAD_CHECKS = 3 // 連続 3 回（1.5 秒）で異常と判定
+const FROZEN_MS = 5_000 // 映像が 5 秒進まなければ異常
+const W = 64 // 縮小して調べる（速くて電池にやさしい）
+const H = 48
+
+type Watch = {
+  prev: Uint8ClampedArray | null
+  dark: number
+  bright: number
+  lastTime: number
+  lastAdvance: number
+  brightness: number
+  diff: number
+  problem: string | null
+}
+
+const freshWatch = (): Watch => ({
+  prev: null,
+  dark: 0,
+  bright: 0,
+  lastTime: -1,
+  lastAdvance: performance.now(),
+  brightness: 0,
+  diff: 0,
+  problem: null,
+})
+
 export default function DeviceHome({ userId }: { userId: string }) {
   const [device, setDevice] = useState<DeviceRow | null>(null)
+  const [running, setRunning] = useState(false)
+  const [brightness, setBrightness] = useState<number | null>(null)
+  const [frameDiff, setFrameDiff] = useState<number | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [lastSent, setLastSent] = useState('')
   const [message, setMessage] = useState('')
 
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const wakeRef = useRef<WakeLockSentinel | null>(null)
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null)
+  const watchRef = useRef<Watch>(freshWatch())
+
+  // 自分の端末情報を読む（RLS により自分の行しか見えない）
   useEffect(() => {
     supabase
       .from('devices')
-      .select('name, kind, status')
+      .select('name, kind')
       .eq('id', userId)
       .maybeSingle()
       .then(({ data, error }) => {
@@ -21,30 +64,199 @@ export default function DeviceHome({ userId }: { userId: string }) {
       })
   }, [userId])
 
-  async function sendHeartbeat() {
+  // heartbeat：時刻はサーバーが決める。異常があれば p_sabotage = true
+  const sendHeartbeat = useCallback(async () => {
+    const w = watchRef.current
     const { data, error } = await supabase.rpc('device_heartbeat', {
-      p_brightness: 128,
-      p_frame_diff: 1,
+      p_brightness: Math.round(w.brightness),
+      p_frame_diff: Number(w.diff.toFixed(2)),
+      p_sabotage: w.problem !== null,
     })
-    setMessage(
-      error
-        ? 'エラー：' + error.message
-        : `heartbeat 送信 OK（サーバー時刻 ${new Date(data as string).toLocaleTimeString('ja-JP')}）`,
-    )
+    if (error) {
+      setMessage('heartbeat エラー：' + error.message)
+    } else {
+      setLastSent(new Date(data as string).toLocaleTimeString('ja-JP'))
+      setMessage('')
+    }
+  }, [])
+
+  // カメラ映像を 1 枚縮小して「明るさ」と「前の画像との差」を計算する
+  const check = useCallback(() => {
+    const video = videoRef.current
+    const w = watchRef.current
+    if (!video || video.readyState < 2) return
+
+    if (!ctxRef.current) {
+      const canvas = document.createElement('canvas')
+      canvas.width = W
+      canvas.height = H
+      ctxRef.current = canvas.getContext('2d', { willReadFrequently: true })
+    }
+    const ctx = ctxRef.current
+    if (!ctx) return
+
+    ctx.drawImage(video, 0, 0, W, H)
+    const px = ctx.getImageData(0, 0, W, H).data
+    const gray = new Uint8ClampedArray(W * H)
+    let sum = 0
+    for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+      const y = ((px[i] ?? 0) * 299 + (px[i + 1] ?? 0) * 587 + (px[i + 2] ?? 0) * 114) / 1000
+      gray[j] = y
+      sum += y
+    }
+    const avg = sum / gray.length
+
+    let diff = 0
+    if (w.prev) {
+      for (let j = 0; j < gray.length; j++) diff += Math.abs((gray[j] ?? 0) - (w.prev[j] ?? 0))
+      diff /= gray.length
+    }
+    w.prev = gray
+    w.brightness = avg
+    w.diff = diff
+    w.dark = avg < DARK ? w.dark + 1 : 0
+    w.bright = avg > BRIGHT ? w.bright + 1 : 0
+
+    const now = performance.now()
+    if (video.currentTime !== w.lastTime) {
+      w.lastTime = video.currentTime
+      w.lastAdvance = now
+    }
+    const track = streamRef.current?.getVideoTracks()[0]
+
+    let reason: string | null = null
+    if (!track || track.readyState === 'ended') reason = 'カメラが切断されました'
+    else if (w.dark >= BAD_CHECKS) reason = 'レンズが隠されたか、真っ暗です'
+    else if (w.bright >= BAD_CHECKS) reason = '強い光でカメラが見えません'
+    else if (now - w.lastAdvance > FROZEN_MS) reason = '映像が止まっています'
+
+    // 状態が変わったら 10 秒を待たずにすぐサーバーへ知らせる
+    if (reason !== w.problem) {
+      w.problem = reason
+      setProblem(reason)
+      void sendHeartbeat()
+    }
+    setBrightness(Math.round(avg))
+    setFrameDiff(Number(diff.toFixed(1)))
+  }, [sendHeartbeat])
+
+  // 監視中だけタイマーを動かす
+  useEffect(() => {
+    if (!running) return
+    void sendHeartbeat()
+    const checkTimer = setInterval(check, CHECK_MS)
+    const beatTimer = setInterval(() => void sendHeartbeat(), HEARTBEAT_MS)
+
+    // 画面がもう一度見えたら、画面が消えないロックを取り直す
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        navigator.wakeLock
+          ?.request('screen')
+          .then((lock) => {
+            wakeRef.current = lock
+          })
+          .catch(() => undefined)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+
+    return () => {
+      clearInterval(checkTimer)
+      clearInterval(beatTimer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [running, check, sendHeartbeat])
+
+  // 画面を離れるときはカメラを必ず止める
+  useEffect(() => {
+    return () => {
+      streamRef.current?.getTracks().forEach((t) => t.stop())
+      wakeRef.current?.release().catch(() => undefined)
+    }
+  }, [])
+
+  async function start() {
+    setMessage('')
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      })
+      streamRef.current = stream
+      const video = videoRef.current
+      if (!video) return
+      video.srcObject = stream
+      await video.play()
+      try {
+        wakeRef.current = await navigator.wakeLock.request('screen')
+      } catch {
+        // 画面ロックに対応していない端末は無視する
+      }
+      watchRef.current = freshWatch()
+      setProblem(null)
+      setRunning(true)
+    } catch (e) {
+      setMessage('カメラを開けませんでした：' + (e instanceof Error ? e.message : String(e)))
+    }
   }
+
+  function stop() {
+    setRunning(false)
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    streamRef.current = null
+    if (videoRef.current) videoRef.current.srcObject = null
+    wakeRef.current?.release().catch(() => undefined)
+    wakeRef.current = null
+    watchRef.current = freshWatch()
+    setProblem(null)
+  }
+
+  const statusLabel = !running ? '停止中' : problem ? 'SABOTAGE' : '正常'
 
   return (
     <main className="page narrow">
-      <h1>{device ? device.name : '端末'}</h1>
+      <h1>{device?.name ?? '端末'}</h1>
       <p className="muted">
         {device ? `種類：${device.kind === 'ENTRANCE' ? '入口（顔認証）' : '棚（備品監視）'}` : '読み込み中…'}
       </p>
+
       <section className="card stack">
-        <button onClick={sendHeartbeat} disabled={!device}>
-          heartbeat を送る（テスト）
-        </button>
-        {message && <p>{message}</p>}
+        <video ref={videoRef} className="camera" muted playsInline />
+
+        {!running ? (
+          <button onClick={start} disabled={!device}>
+            監視スタート
+          </button>
+        ) : (
+          <button className="secondary" onClick={stop}>
+            停止
+          </button>
+        )}
+
+        <div className="stats">
+          <div>
+            <span>状態</span>
+            <b className={problem ? 'error' : running ? 'ok' : ''}>{statusLabel}</b>
+          </div>
+          <div>
+            <span>明るさ</span>
+            <b>{brightness ?? '—'}</b>
+          </div>
+          <div>
+            <span>変化量</span>
+            <b>{frameDiff ?? '—'}</b>
+          </div>
+          <div>
+            <span>最終送信</span>
+            <b>{lastSent || '—'}</b>
+          </div>
+        </div>
+
+        {problem && <p className="error">⚠ {problem}</p>}
+        {message && <p className="error">{message}</p>}
       </section>
+
+      <p className="muted small">テスト：レンズを手でふさぐと、約 1.5 秒で SABOTAGE になります。</p>
     </main>
   )
 }
