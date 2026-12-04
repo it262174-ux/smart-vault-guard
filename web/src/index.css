@@ -63,3 +63,19 @@ th { color: var(--muted); font-weight: 500; }
 .badge.online, .badge.present { color: var(--ok); }
 .badge.borrowed, .badge.occluded { color: var(--warn); }
 .badge.offline, .badge.sabotage, .badge.missing, .badge.alert { color: var(--bad); }
+
+/* ---- ステップ 4b：端末モード ---- */
+.camera {
+  width: 100%; aspect-ratio: 4 / 3; object-fit: cover;
+  background: #000; border-radius: 8px;
+}
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stats div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; }
+.stats span { font-size: 12px; color: var(--muted); }
+.stats b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.ok { color: var(--ok); }
+.small { font-size: 13px; }
+.alert {
+  margin-top: 16px; padding: 12px 16px; border-radius: 10px;
+  border: 1px solid var(--bad); color: var(--bad); font-weight: 600;
+}

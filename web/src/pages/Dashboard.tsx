@@ -24,6 +24,11 @@ function secondsAgo(iso: string | null): number | null {
   return iso ? Math.round((Date.now() - new Date(iso).getTime()) / 1000) : null
 }
 
+function deviceLabel(d: Device): string {
+  const ago = secondsAgo(d.last_seen_at)
+  return ago === null || ago > OFFLINE_AFTER_SEC ? 'OFFLINE' : d.status
+}
+
 export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
   const [devices, setDevices] = useState<Device[]>([])
   const [items, setItems] = useState<Item[]>([])
@@ -45,10 +50,24 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
     setError(null)
   }, [])
 
+  // 5 秒ごとに読み直す（OFFLINE は「時間がたったこと」で決まるため）
   useEffect(() => {
     load()
-    const timer = setInterval(load, 10_000)
+    const timer = setInterval(load, 5_000)
     return () => clearInterval(timer)
+  }, [load])
+
+  // 端末の行が変わったら、すぐに読み直す（Supabase Realtime）
+  useEffect(() => {
+    const channel = supabase
+      .channel('devices-watch')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'devices' }, () => {
+        void load()
+      })
+      .subscribe()
+    return () => {
+      void supabase.removeChannel(channel)
+    }
   }, [load])
 
   async function verifyChain() {
@@ -61,11 +80,19 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
     setChain(r?.ok ? `🟢 改ざんなし（${r.checked} 件を確認）` : `🚨 改ざんを検出：#${r?.broken_seq}`)
   }
 
+  const troubled = devices.filter((d) => deviceLabel(d) !== 'ONLINE')
+
   return (
     <main className="page">
       <h1>管理画面</h1>
       <p className="muted">役割：{role === 'admin' ? '管理者' : '先生（閲覧のみ）'}</p>
       {error && <p className="error">読み込みエラー：{error}</p>}
+
+      {troubled.length > 0 && (
+        <div className="alert" role="alert">
+          ⚠ 確認が必要な端末：{troubled.map((d) => `${d.name}（${deviceLabel(d)}）`).join('、')}
+        </div>
+      )}
 
       <section className="card">
         <h2>端末の状態</h2>
@@ -84,8 +111,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
             <tbody>
               {devices.map((dev) => {
                 const ago = secondsAgo(dev.last_seen_at)
-                const offline = ago === null || ago > OFFLINE_AFTER_SEC
-                const label = offline ? 'OFFLINE' : dev.status
+                const label = deviceLabel(dev)
                 return (
                   <tr key={dev.id}>
                     <td>{dev.name}</td>
