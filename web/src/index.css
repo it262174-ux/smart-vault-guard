@@ -1,0 +1,65 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f7f7f8;
+  --card: #ffffff;
+  --ink: #18181b;
+  --muted: #6b6b73;
+  --line: #e2e2e6;
+  --accent: #1f6feb;
+  --ok: #1a7f37;
+  --warn: #9a6700;
+  --bad: #cf222e;
+  font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  line-height: 1.6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115;
+    --card: #171a21;
+    --ink: #e6e6e9;
+    --muted: #a0a0aa;
+    --line: #2a2e37;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); }
+
+.topbar {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--card);
+}
+.topbar span { margin-left: auto; }
+
+.page { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+.page.narrow { max-width: 420px; }
+h1 { font-size: 24px; margin: 0 0 4px; }
+h2 { font-size: 17px; margin: 0 0 12px; }
+
+.card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 16px; margin-top: 16px; overflow-x: auto;
+}
+.stack { display: grid; gap: 12px; }
+label { display: grid; gap: 4px; font-size: 14px; }
+input {
+  font: inherit; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: transparent; color: inherit;
+}
+button {
+  font: inherit; font-weight: 600; padding: 10px 16px; min-height: 44px;
+  border-radius: 8px; border: 0; background: var(--accent); color: #fff; cursor: pointer;
+}
+button.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+button:disabled { opacity: 0.6; cursor: default; }
+
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; }
+
+.muted { color: var(--muted); }
+.error { color: var(--bad); }
+.badge { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; }
+.badge.online, .badge.present { color: var(--ok); }
+.badge.borrowed, .badge.occluded { color: var(--warn); }
+.badge.offline, .badge.sabotage, .badge.missing, .badge.alert { color: var(--bad); }
