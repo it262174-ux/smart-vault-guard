@@ -77,3 +77,33 @@ jobs:
       - uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ============================================================
+  # ここから本番デプロイ
+  #   main に入ったときだけ、上の 3 つのチェックがすべて通ったあとに動く
+  # ============================================================
+  deploy-db:
+    name: Deploy DB (Supabase)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [db-test, web-build, secret-scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: deploy-db          # デプロイは 1 つずつ順番に
+      cancel-in-progress: false
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.5.0
+
+      - name: Link to production project
+        run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
+
+      - name: Apply new migrations
+        run: supabase db push --yes --remote
