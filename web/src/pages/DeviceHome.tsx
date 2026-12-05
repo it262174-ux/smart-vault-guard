@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { SlotOverlay, SlotPanel, useShelfSlots } from '../components/ShelfSlots'
+import { SlotDrawBar, SlotOverlay, SlotPanel, useShelfSlots } from '../components/ShelfSlots'
+import { ModelPanel, useShelfModel } from '../components/ShelfModel'
 
 type DeviceRow = { name: string; kind: string }
 
@@ -52,6 +53,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
   const wakeRef = useRef<WakeLockSentinel | null>(null)
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null)
   const watchRef = useRef<Watch>(freshWatch())
+  const model = useShelfModel(userId, videoRef, shelf.mine, running)
 
   // 自分の端末情報を読む（RLS により自分の行しか見えない）
   useEffect(() => {
@@ -235,8 +237,9 @@ export default function DeviceHome({ userId }: { userId: string }) {
               if (v.videoWidth && v.videoHeight) setAspect(v.videoWidth / v.videoHeight)
             }}
           />
-          {isShelf && <SlotOverlay shelf={shelf} />}
+          {isShelf && <SlotOverlay shelf={shelf} presence={model.presence} />}
         </div>
+        {isShelf && <SlotDrawBar shelf={shelf} />}
 
         {!running ? (
           <button onClick={start} disabled={!device}>
@@ -272,6 +275,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
       </section>
 
       {isShelf && <SlotPanel shelf={shelf} deviceId={userId} cameraOn={running} />}
+      {isShelf && <ModelPanel m={model} slots={shelf.mine} cameraOn={running} />}
 
       <p className="muted small">テスト：レンズを手でふさぐと、約 1.5 秒で SABOTAGE になります。</p>
     </main>

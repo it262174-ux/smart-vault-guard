@@ -103,3 +103,31 @@ select {
   font: inherit; padding: 10px 12px; border-radius: 8px;
   border: 1px solid var(--line); background: transparent; color: inherit;
 }
+
+/* ---- ステップ 5b：AI 学習 ---- */
+.camera-wrap { user-select: none; -webkit-user-select: none; } /* なぞったときに文字が選択されないように */
+.slot-box.present { border-color: #3fb950; }
+.slot-box.absent { border-color: #f85149; border-width: 3px; }
+.slot-box.unsure { border-color: #d29922; border-style: dashed; }
+.slot-box.absent span { background: #f85149; }
+.draw-bar {
+  display: grid; gap: 8px; padding: 10px 12px; border-radius: 10px;
+  border: 1px dashed var(--accent);
+}
+.draw-bar p { margin: 0; }
+.toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.toggle button {
+  border: 0; border-radius: 0; background: transparent; color: var(--muted);
+  padding: 6px 12px; min-height: 36px;
+}
+.toggle button.on { background: var(--accent); color: #fff; }
+.chart { margin: 0; display: grid; gap: 6px; }
+.chart svg { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+.chart polyline { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.chart polyline.loss { stroke: #d29922; }
+.chart polyline.acc { stroke: #3fb950; }
+.chart line.grid { stroke: var(--line); stroke-dasharray: 4 4; }
+.chart figcaption { display: flex; gap: 12px; flex-wrap: wrap; }
+.key::before { content: ''; display: inline-block; width: 10px; height: 3px; margin-right: 5px; vertical-align: middle; }
+.key.loss::before { background: #d29922; }
+.key.acc::before { background: #3fb950; }

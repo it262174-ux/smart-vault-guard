@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { supabase } from '../lib/supabase'
+import { presenceText, type Presence } from './ShelfModel'
 
 // 枠の座標は、映像の幅・高さを 1 とした割合（0〜1）
 export type Slot = { x: number; y: number; w: number; h: number }
@@ -35,10 +36,21 @@ export function useShelfSlots(deviceId: string) {
     void reload()
   }, [reload])
 
+  // 管理画面で備品が増えた・枠が変わったら、すぐに読み直す
+  useEffect(() => {
+    const channel = supabase
+      .channel('shelf-items-' + deviceId)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, () => void reload())
+      .subscribe()
+    return () => {
+      void supabase.removeChannel(channel)
+    }
+  }, [deviceId, reload])
+
   function select(itemId: string | null) {
     setSelectedId(itemId)
     setDraft(null)
-    setMessage(itemId ? '映像の上を指（マウス）でなぞって、備品を四角で囲んでください' : '')
+    setMessage('')
   }
 
   async function save() {
@@ -76,7 +88,7 @@ export function useShelfSlots(deviceId: string) {
 export type ShelfState = ReturnType<typeof useShelfSlots>
 
 // 映像の上に重ねて、枠を表示・描画する層
-export function SlotOverlay({ shelf }: { shelf: ShelfState }) {
+export function SlotOverlay({ shelf, presence = {} }: { shelf: ShelfState; presence?: Record<string, Presence> }) {
   const start = useRef<{ x: number; y: number } | null>(null)
   const drawing = shelf.selectedId !== null
 
@@ -117,17 +129,32 @@ export function SlotOverlay({ shelf }: { shelf: ShelfState }) {
       onPointerCancel={onUp}
     >
       {shelf.mine.map((it) =>
-        it.slot && it.id !== shelf.selectedId ? <SlotBox key={it.id} slot={it.slot} label={it.display_name} /> : null,
+        it.slot && it.id !== shelf.selectedId ? (
+          <SlotBox key={it.id} slot={it.slot} label={it.display_name} presence={presence[it.id]} />
+        ) : null,
       )}
       {shelf.draft && <SlotBox slot={shelf.draft} label="新しい枠" draft />}
     </div>
   )
 }
 
-function SlotBox({ slot, label, draft = false }: { slot: Slot; label: string; draft?: boolean }) {
+function SlotBox({
+  slot,
+  label,
+  draft = false,
+  presence,
+}: {
+  slot: Slot
+  label: string
+  draft?: boolean
+  presence?: Presence
+}) {
+  // AI の判定があれば、名前の横に「ある 97%」などを出し、ないときは赤枠にする
+  const state = !presence ? '' : presence.present === null ? ' unsure' : presence.present ? ' present' : ' absent'
+  const text = presence ? `${label} ${presenceText(presence)}` : label
   return (
     <div
-      className={'slot-box' + (draft ? ' draft' : '')}
+      className={'slot-box' + (draft ? ' draft' : '') + state}
       style={{
         left: `${slot.x * 100}%`,
         top: `${slot.y * 100}%`,
@@ -135,7 +162,27 @@ function SlotBox({ slot, label, draft = false }: { slot: Slot; label: string; dr
         height: `${slot.h * 100}%`,
       }}
     >
-      <span>{label}</span>
+      <span>{text}</span>
+    </div>
+  )
+}
+
+// 枠を描いているときに、映像のすぐ下に出す「保存／やめる」
+export function SlotDrawBar({ shelf }: { shelf: ShelfState }) {
+  if (!shelf.selectedId) return null
+  const name = shelf.items.find((it) => it.id === shelf.selectedId)?.display_name ?? ''
+  return (
+    <div className="draw-bar">
+      <p className="small">「{name}」を映像の上で指（マウス）でなぞって、四角で囲んでください。</p>
+      {shelf.message && <p className="error small">{shelf.message}</p>}
+      <div className="row">
+        <button onClick={() => void shelf.save()} disabled={!shelf.draft}>
+          この枠で保存
+        </button>
+        <button className="secondary" onClick={() => shelf.select(null)}>
+          やめる
+        </button>
+      </div>
     </div>
   )
 }
@@ -170,7 +217,15 @@ export function SlotPanel({ shelf, deviceId, cameraOn }: { shelf: ShelfState; de
                   </span>
                 </td>
                 <td className="actions">
-                  <button className="secondary" onClick={() => shelf.select(it.id)} disabled={!cameraOn}>
+                  <button
+                    className="secondary"
+                    onClick={() => {
+                      shelf.select(it.id)
+                      // 映像のところまで自動でスクロール
+                      document.querySelector('.camera-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                    }}
+                    disabled={!cameraOn}
+                  >
                     {isMine ? '囲み直す' : '囲む'}
                   </button>
                   {isMine && (
@@ -185,17 +240,7 @@ export function SlotPanel({ shelf, deviceId, cameraOn }: { shelf: ShelfState; de
         </tbody>
       </table>
 
-      {shelf.selectedId && (
-        <div className="row">
-          <button onClick={() => void shelf.save()} disabled={!shelf.draft}>
-            この枠で保存
-          </button>
-          <button className="secondary" onClick={() => shelf.select(null)}>
-            やめる
-          </button>
-        </div>
-      )}
-      {shelf.message && <p className="muted">{shelf.message}</p>}
+      {!shelf.selectedId && shelf.message && <p className="muted">{shelf.message}</p>}
     </section>
   )
 }
