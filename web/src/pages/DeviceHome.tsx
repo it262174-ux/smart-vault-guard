@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { SlotOverlay, SlotPanel, useShelfSlots } from '../components/ShelfSlots'
 
 type DeviceRow = { name: string; kind: string }
 
@@ -43,6 +44,8 @@ export default function DeviceHome({ userId }: { userId: string }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [lastSent, setLastSent] = useState('')
   const [message, setMessage] = useState('')
+  const [aspect, setAspect] = useState(4 / 3) // 映像の横÷縦（枠の位置を正しく重ねるため）
+  const shelf = useShelfSlots(userId)
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -212,6 +215,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
   }
 
   const statusLabel = !running ? '停止中' : problem ? 'SABOTAGE' : '正常'
+  const isShelf = device?.kind === 'SHELF'
 
   return (
     <main className="page narrow">
@@ -221,7 +225,18 @@ export default function DeviceHome({ userId }: { userId: string }) {
       </p>
 
       <section className="card stack">
-        <video ref={videoRef} className="camera" muted playsInline />
+        <div className="camera-wrap" style={{ aspectRatio: String(aspect) }}>
+          <video
+            ref={videoRef}
+            muted
+            playsInline
+            onLoadedMetadata={(e) => {
+              const v = e.currentTarget
+              if (v.videoWidth && v.videoHeight) setAspect(v.videoWidth / v.videoHeight)
+            }}
+          />
+          {isShelf && <SlotOverlay shelf={shelf} />}
+        </div>
 
         {!running ? (
           <button onClick={start} disabled={!device}>
@@ -255,6 +270,8 @@ export default function DeviceHome({ userId }: { userId: string }) {
         {problem && <p className="error">⚠ {problem}</p>}
         {message && <p className="error">{message}</p>}
       </section>
+
+      {isShelf && <SlotPanel shelf={shelf} deviceId={userId} cameraOn={running} />}
 
       <p className="muted small">テスト：レンズを手でふさぐと、約 1.5 秒で SABOTAGE になります。</p>
     </main>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 
 type Device = {
@@ -15,6 +15,7 @@ type Item = {
   display_name: string
   risk_tier: string
   status: string
+  slot: unknown
 }
 
 // 最後の heartbeat から 30 秒以上たったら OFFLINE とみなす
@@ -34,11 +35,15 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
   const [items, setItems] = useState<Item[]>([])
   const [chain, setChain] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [newName, setNewName] = useState('')
+  const [newClass, setNewClass] = useState('')
+  const [newTier, setNewTier] = useState('NORMAL')
+  const [formMsg, setFormMsg] = useState('')
 
   const load = useCallback(async () => {
     const [d, i] = await Promise.all([
       supabase.from('devices').select('id, name, kind, status, last_seen_at').order('name'),
-      supabase.from('items').select('id, class_name, display_name, risk_tier, status').order('class_name'),
+      supabase.from('items').select('id, class_name, display_name, risk_tier, status, slot').order('class_name'),
     ])
     const err = d.error ?? i.error
     if (err) {
@@ -64,6 +69,9 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'devices' }, () => {
         void load()
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, () => {
+        void load()
+      })
       .subscribe()
     return () => {
       void supabase.removeChannel(channel)
@@ -78,6 +86,28 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
     }
     const r = Array.isArray(data) ? data[0] : data
     setChain(r?.ok ? `🟢 改ざんなし（${r.checked} 件を確認）` : `🚨 改ざんを検出：#${r?.broken_seq}`)
+  }
+
+  // 管理者だけ：備品を追加する
+  async function addItem(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const cls = newClass.trim().toLowerCase()
+    if (!/^[a-z0-9_]{2,40}$/.test(cls)) {
+      setFormMsg('クラス名は半角の英小文字・数字・_ で 2〜40 文字にしてください')
+      return
+    }
+    const { error } = await supabase
+      .from('items')
+      .insert({ display_name: newName.trim(), class_name: cls, risk_tier: newTier })
+    if (error) {
+      setFormMsg(error.code === '23505' ? 'そのクラス名はもう使われています' : '追加できませんでした：' + error.message)
+      return
+    }
+    setNewName('')
+    setNewClass('')
+    setNewTier('NORMAL')
+    setFormMsg('追加しました。棚スマホで「囲む」と定位置を登録できます')
+    void load()
   }
 
   const troubled = devices.filter((d) => deviceLabel(d) !== 'ONLINE')
@@ -136,6 +166,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
               <th>名前</th>
               <th>クラス名</th>
               <th>重要度</th>
+              <th>棚の枠</th>
               <th>状態</th>
             </tr>
           </thead>
@@ -147,6 +178,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
                   <code>{it.class_name}</code>
                 </td>
                 <td>{it.risk_tier === 'HIGH_VALUE' ? '高' : '通常'}</td>
+                <td>{it.slot ? '登録済み' : <span className="muted">未登録</span>}</td>
                 <td>
                   <span className={'badge ' + it.status.toLowerCase()}>{it.status}</span>
                 </td>
@@ -154,6 +186,29 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
             ))}
           </tbody>
         </table>
+
+        {role === 'admin' && (
+          <form onSubmit={addItem} className="add-item">
+            <h3>備品を追加</h3>
+            <label>
+              名前
+              <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="例：ノートPC" required />
+            </label>
+            <label>
+              クラス名（英数字）
+              <input value={newClass} onChange={(e) => setNewClass(e.target.value)} placeholder="例：laptop" required />
+            </label>
+            <label>
+              重要度
+              <select value={newTier} onChange={(e) => setNewTier(e.target.value)}>
+                <option value="NORMAL">通常</option>
+                <option value="HIGH_VALUE">高</option>
+              </select>
+            </label>
+            <button type="submit">追加</button>
+            {formMsg && <p className="muted">{formMsg}</p>}
+          </form>
+        )}
       </section>
 
       <section className="card">
