@@ -3,6 +3,8 @@ import { supabase } from '../lib/supabase'
 import { sirenPlaying, startSiren, stopSiren, unlockAudio } from '../lib/siren'
 import type { Presence } from './ShelfModel'
 import type { ShelfItem } from './ShelfSlots'
+import type { Yolo } from './ShelfYolo'
+import { iou } from '../ml/yoloData'
 
 // ---- 設定 ----
 const ABSENT_CONFIRM_MS = 4000 // 「ない」が 4 秒続いたら盗難として報告
@@ -11,9 +13,10 @@ const RETRY_MS = 10_000 // 報告に失敗したら 10 秒待ってやり直す
 const FRAME_MS = 1000 // 証拠写真の候補を 1 秒ごとに撮る（送るのはアラームのときだけ）
 const FRAME_KEEP = 12 // 直近 12 秒ぶんだけメモリに持つ
 const FRAME_W = 480 // 写真の横幅
+const MOVED_RECHECK_MS = 3000 // 「場所違い」の備品を YOLO で確かめ直す間隔
 
 type Frame = { t: number; b64: string }
-type Track = { absentSince: number | null; presentSince: number | null; lastFail: number }
+type Track = { absentSince: number | null; presentSince: number | null; lastFail: number; lastYolo: number }
 type ReportResult = { status: string; alarm: boolean; changed: boolean }
 
 export const SNAPSHOT_LABELS = ['直前', '消えた瞬間', '確定時'] as const
@@ -26,6 +29,7 @@ export function useItemGuard({
   running,
   busy,
   serverArmed,
+  yolo,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>
   slots: ShelfItem[]
@@ -33,12 +37,14 @@ export function useItemGuard({
   running: boolean
   busy: boolean
   serverArmed: boolean | null
+  yolo?: Yolo // あれば「ない」のときに画面全体を探す（なければ枠の AI だけ）
 }) {
   const [armed, setArmed] = useState(false)
   const [alarmIds, setAlarmIds] = useState<string[]>([])
   const [muted, setMuted] = useState(false)
   const [message, setMessage] = useState('')
   const [, setTick] = useState(0)
+  const [movedIds, setMovedIds] = useState<string[]>([]) // 枠にはないが、画面のどこかにある備品
   const frames = useRef<Frame[]>([])
   const tracks = useRef<Record<string, Track>>({})
   const pending = useRef(new Set<string>())
@@ -90,9 +96,9 @@ export function useItemGuard({
     return best?.b64 ?? null
   }
 
-  async function report(it: ShelfItem, present: boolean, p: Presence, tr: Track) {
+  async function report(it: ShelfItem, present: boolean, p: Presence, tr: Track, sinceOverride?: number) {
     pending.current.add(it.id)
-    const since = tr.absentSince ?? Date.now()
+    const since = sinceOverride ?? tr.absentSince ?? Date.now()
     // AI の判定は約 2 秒おくれるので、「直前」は 3 秒前、「瞬間」は 1 秒前の写真を使う
     const shots = present
       ? []
@@ -122,20 +128,49 @@ export function useItemGuard({
     if (present) setAlarmIds((ids) => ids.filter((x) => x !== it.id))
   }
 
+  const setMoved = (id: string, on: boolean) =>
+    setMovedIds((ids) => (on ? (ids.includes(id) ? ids : [...ids, id]) : ids.filter((x) => x !== id)))
+
+  // 枠の AI が「ない」と言ったとき、YOLO で画面全体を探す
+  //   見つかった → 「場所違い」（盗難ではない）／見つからない → 盗難として報告
+  async function checkWithYolo(it: ShelfItem, p: Presence, tr: Track, wasMoved: boolean) {
+    if (!yolo) return
+    pending.current.add(it.id)
+    tr.lastYolo = Date.now()
+    const dets = await yolo.detect()
+    pending.current.delete(it.id)
+    if (dets === null) return // YOLO がほかの処理中 → 次の判定でもう一度
+    const mine = dets.filter((d) => yolo.nameOf(d.cls) === it.class_name)
+    const atSlot = it.slot !== null && mine.some((d) => iou(d, it.slot!) >= 0.3)
+    if (atSlot) {
+      setMoved(it.id, false) // 定位置にある（枠の AI の見まちがい）→ 何もしない
+      return
+    }
+    if (mine.length > 0) {
+      setMoved(it.id, true) // 別の場所にある → 場所違い（サイレンは鳴らさない）
+      return
+    }
+    setMoved(it.id, false)
+    // 場所違いだった物が画面から消えた → 「直前」の写真は今の 3 秒前を使う
+    void report(it, false, p, tr, wasMoved ? Date.now() : undefined)
+  }
+
   // ---- AI の判定（1 秒ごと）を見て、続いた時間で決める ----
   useEffect(() => {
     if (!running || !armed || busy) {
       tracks.current = {}
+      if (movedIds.length > 0) setMovedIds([])
       return
     }
     const now = Date.now()
     for (const it of slots) {
       const p = presence[it.id]
       if (!p || p.present === null) continue // 判定中はタイマーを進めない
-      const tr = (tracks.current[it.id] ??= { absentSince: null, presentSince: null, lastFail: 0 })
+      const tr = (tracks.current[it.id] ??= { absentSince: null, presentSince: null, lastFail: 0, lastYolo: 0 })
       if (p.present) {
         tr.presentSince ??= now
         tr.absentSince = null
+        if (movedIds.includes(it.id)) setMoved(it.id, false) // 定位置に戻った
       } else {
         tr.absentSince ??= now
         tr.presentSince = null
@@ -143,7 +178,14 @@ export function useItemGuard({
       if (pending.current.has(it.id) || now - tr.lastFail < RETRY_MS) continue
       const status = statusOf(it)
       if (!p.present && tr.absentSince !== null && now - tr.absentSince >= ABSENT_CONFIRM_MS && status === 'PRESENT') {
-        void report(it, false, p, tr)
+        const moved = movedIds.includes(it.id)
+        if (yolo?.ready) {
+          // YOLO で確かめる（2 回目からは 3 秒おき）
+          if (now - tr.lastYolo >= MOVED_RECHECK_MS) void checkWithYolo(it, p, tr, moved)
+        } else {
+          if (moved) setMoved(it.id, false)
+          void report(it, false, p, tr)
+        }
       } else if (p.present && tr.presentSince !== null && now - tr.presentSince >= PRESENT_CONFIRM_MS && status !== 'PRESENT') {
         void report(it, true, p, tr)
       }
@@ -185,6 +227,7 @@ export function useItemGuard({
   }
 
   const missing = slots.filter((it) => statusOf(it) === 'MISSING')
+  const moved = slots.filter((it) => movedIds.includes(it.id) && statusOf(it) === 'PRESENT')
 
   return {
     ready: serverArmed !== null,
@@ -195,6 +238,8 @@ export function useItemGuard({
     mute: () => setMuted(true),
     statusOf,
     missing,
+    moved,
+    movedIds,
     message,
     testSiren,
   }
@@ -232,6 +277,16 @@ export function MissingBanner({ g }: { g: ItemGuard }) {
   return (
     <div className="alert" role="alert">
       🚨 持ち出し検知：{g.missing.map((it) => it.display_name).join('、')}（定位置に戻すと自動で解除）
+    </div>
+  )
+}
+
+// 「場所違い」の帯（盗難ではないので黄色）
+export function MovedBanner({ g }: { g: ItemGuard }) {
+  if (g.moved.length === 0) return null
+  return (
+    <div className="notice" role="status">
+      ⚠ 場所違い：{g.moved.map((it) => it.display_name).join('、')}（棚の別の場所にあります。定位置に戻してください）
     </div>
   )
 }
