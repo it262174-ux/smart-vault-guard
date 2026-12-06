@@ -158,3 +158,12 @@ button.danger { background: var(--bad); }
 .photos { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .photos figure { margin: 0; display: grid; gap: 4px; }
 .photos img { width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+
+/* ---- ステップ 5d-1：YOLO 学習データ ---- */
+a.button {
+  display: block; text-align: center; text-decoration: none;
+  font-weight: 600; padding: 12px 16px; border-radius: 8px; background: var(--accent); color: #fff;
+}
+.preview-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.preview-grid figure { margin: 0; display: grid; gap: 4px; }
+.preview-grid img { width: 100%; border-radius: 8px; border: 1px solid var(--line); }
