@@ -1,0 +1,15 @@
+{
+  "names": [
+    "cable_box",
+    "projector"
+  ],
+  "display_names": {
+    "cable_box": "ケーブル箱",
+    "projector": "プロジェクター"
+  },
+  "imgsz": 320,
+  "model": "yolo11n",
+  "map50": 1.0,
+  "map50_95": 0.9908,
+  "created_at": "2026-12-06T12:58:16"
+}

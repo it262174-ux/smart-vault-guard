@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { SlotDrawBar, SlotOverlay, SlotPanel, useShelfSlots } from '../components/ShelfSlots'
 import { ModelPanel, useShelfModel } from '../components/ShelfModel'
-import { AlarmOverlay, GuardPanel, MissingBanner, useItemGuard } from '../components/ShelfGuard'
+import { AlarmOverlay, GuardPanel, MissingBanner, MovedBanner, useItemGuard } from '../components/ShelfGuard'
+import { YoloOverlay, YoloPanel, useYolo } from '../components/ShelfYolo'
 import { unlockAudio } from '../lib/siren'
 import { YoloDataPanel, useYoloData } from '../components/YoloDataPanel'
 
@@ -58,6 +59,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
   const watchRef = useRef<Watch>(freshWatch())
   const model = useShelfModel(userId, videoRef, shelf.mine, running)
   const yolo = useYoloData(videoRef, shelf.mine, running)
+  const finder = useYolo(videoRef, running && device?.kind === 'SHELF')
   const busy = model.capturing > 0 || model.training || yolo.capturing !== '' || yolo.progress !== null
   const guard = useItemGuard({
     videoRef,
@@ -66,6 +68,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
     running,
     busy,
     serverArmed: device ? device.armed : null,
+    yolo: finder,
   })
 
   // 自分の端末情報を読む（RLS により自分の行しか見えない）
@@ -251,10 +254,12 @@ export default function DeviceHome({ userId }: { userId: string }) {
               if (v.videoWidth && v.videoHeight) setAspect(v.videoWidth / v.videoHeight)
             }}
           />
+          {isShelf && <YoloOverlay y={finder} slots={shelf.mine} movedIds={guard.movedIds} />}
           {isShelf && <SlotOverlay shelf={shelf} presence={model.presence} />}
         </div>
         {isShelf && <SlotDrawBar shelf={shelf} />}
         {isShelf && <MissingBanner g={guard} />}
+        {isShelf && <MovedBanner g={guard} />}
 
         {!running ? (
           <button onClick={start} disabled={!device}>
@@ -291,6 +296,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
 
       {isShelf && <SlotPanel shelf={shelf} deviceId={userId} cameraOn={running} locked={guard.armed} />}
       {isShelf && <ModelPanel m={model} slots={shelf.mine} cameraOn={running} locked={guard.armed} />}
+      {isShelf && <YoloPanel y={finder} slots={shelf.mine} presence={model.presence} movedIds={guard.movedIds} />}
       {isShelf && <YoloDataPanel y={yolo} cameraOn={running} locked={guard.armed} slotCount={shelf.mine.length} />}
       {isShelf && (
         <GuardPanel g={guard} slots={shelf.mine} hasModel={model.saved !== null} busy={busy} cameraOn={running} />
