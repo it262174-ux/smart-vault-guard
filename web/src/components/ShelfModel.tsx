@@ -277,7 +277,17 @@ function LearningChart({ history }: { history: EpochStats[] }) {
 }
 
 // 学習パネル
-export function ModelPanel({ m, slots, cameraOn }: { m: ShelfModel; slots: ShelfItem[]; cameraOn: boolean }) {
+export function ModelPanel({
+  m,
+  slots,
+  cameraOn,
+  locked = false,
+}: {
+  m: ShelfModel
+  slots: ShelfItem[]
+  cameraOn: boolean
+  locked?: boolean // 警備モード中は撮影・学習しない（備品をどけるとアラームになるため）
+}) {
   const enough = m.counts.pos >= MIN_EACH && m.counts.neg >= MIN_EACH
   const epoch = m.history[m.history.length - 1]
   return (
@@ -286,6 +296,8 @@ export function ModelPanel({ m, slots, cameraOn }: { m: ShelfModel; slots: Shelf
       <p className="muted small">
         自作の小さな CNN（ライブラリなし）を、このスマホの中だけで学習します。撮った画像はサーバーに送りません。
       </p>
+
+      {locked && <p className="small warn">警備モード中は撮影・学習できません。下の「警備モードを OFF にする」を押してください。</p>}
 
       <h3>① 今の状態を選んで撮る</h3>
       {slots.length === 0 ? (
@@ -321,7 +333,7 @@ export function ModelPanel({ m, slots, cameraOn }: { m: ShelfModel; slots: Shelf
           </tbody>
         </table>
       )}
-      <button onClick={() => void m.capture()} disabled={!cameraOn || m.capturing > 0 || m.training || slots.length === 0}>
+      <button onClick={() => void m.capture()} disabled={locked || !cameraOn || m.capturing > 0 || m.training || slots.length === 0}>
         {m.capturing > 0 ? `撮影中… あと ${m.capturing}` : 'この状態を撮る（約 3 秒）'}
       </button>
       <p className="small">
@@ -332,7 +344,7 @@ export function ModelPanel({ m, slots, cameraOn }: { m: ShelfModel; slots: Shelf
       </p>
 
       <h3>② 学習する</h3>
-      <button onClick={m.startTraining} disabled={!enough || m.training}>
+      <button onClick={m.startTraining} disabled={locked || !enough || m.training}>
         {m.training ? `学習中… ${epoch ? `${epoch.epoch} / ${epoch.epochs}` : ''}` : '学習する'}
       </button>
       {!enough && <p className="muted small">「ある」「ない」それぞれ {MIN_EACH} 枚以上必要です。</p>}
@@ -366,7 +378,7 @@ export function ModelPanel({ m, slots, cameraOn }: { m: ShelfModel; slots: Shelf
           集めた画像を消す
         </button>
         {m.saved && (
-          <button className="secondary" onClick={m.deleteModel} disabled={m.training}>
+          <button className="secondary" onClick={m.deleteModel} disabled={locked || m.training}>
             モデルを消す
           </button>
         )}

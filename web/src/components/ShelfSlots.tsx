@@ -11,6 +11,7 @@ export type ShelfItem = {
   class_name: string
   slot: Slot | null
   device_id: string | null
+  status: string
 }
 
 const MIN_SIZE = 0.03 // 小さすぎる枠は保存しない
@@ -26,7 +27,7 @@ export function useShelfSlots(deviceId: string) {
   const reload = useCallback(async () => {
     const { data, error } = await supabase
       .from('items')
-      .select('id, display_name, class_name, slot, device_id')
+      .select('id, display_name, class_name, slot, device_id, status')
       .order('class_name')
     if (error) setMessage('備品の読み込みエラー：' + error.message)
     else setItems((data ?? []) as ShelfItem[])
@@ -188,12 +189,26 @@ export function SlotDrawBar({ shelf }: { shelf: ShelfState }) {
 }
 
 // 枠の一覧と操作ボタン
-export function SlotPanel({ shelf, deviceId, cameraOn }: { shelf: ShelfState; deviceId: string; cameraOn: boolean }) {
+export function SlotPanel({
+  shelf,
+  deviceId,
+  cameraOn,
+  locked = false,
+}: {
+  shelf: ShelfState
+  deviceId: string
+  cameraOn: boolean
+  locked?: boolean // 警備モード中は枠を動かさない（動かすと誤報になるため）
+}) {
   return (
     <section className="card stack">
       <h2>棚の枠（定位置）</h2>
       <p className="muted small">
-        {cameraOn ? '備品を選んで「囲む」を押し、映像の上をなぞって四角で囲みます。' : '先に「監視スタート」でカメラを開いてください。'}
+        {locked
+          ? '警備モード中は枠を変更できません。'
+          : cameraOn
+            ? '備品を選んで「囲む」を押し、映像の上をなぞって四角で囲みます。'
+            : '先に「監視スタート」でカメラを開いてください。'}
       </p>
 
       <table>
@@ -224,12 +239,12 @@ export function SlotPanel({ shelf, deviceId, cameraOn }: { shelf: ShelfState; de
                       // 映像のところまで自動でスクロール
                       document.querySelector('.camera-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
                     }}
-                    disabled={!cameraOn}
+                    disabled={!cameraOn || locked}
                   >
                     {isMine ? '囲み直す' : '囲む'}
                   </button>
                   {isMine && (
-                    <button className="secondary" onClick={() => void shelf.clear(it.id)}>
+                    <button className="secondary" onClick={() => void shelf.clear(it.id)} disabled={locked}>
                       消す
                     </button>
                   )}

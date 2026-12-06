@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { SlotDrawBar, SlotOverlay, SlotPanel, useShelfSlots } from '../components/ShelfSlots'
 import { ModelPanel, useShelfModel } from '../components/ShelfModel'
+import { AlarmOverlay, GuardPanel, MissingBanner, useItemGuard } from '../components/ShelfGuard'
+import { unlockAudio } from '../lib/siren'
 
-type DeviceRow = { name: string; kind: string }
+type DeviceRow = { name: string; kind: string; armed: boolean }
 
 // ---- 見張りの設定 ----
 const CHECK_MS = 500 // カメラ映像を調べる間隔
@@ -54,12 +56,21 @@ export default function DeviceHome({ userId }: { userId: string }) {
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null)
   const watchRef = useRef<Watch>(freshWatch())
   const model = useShelfModel(userId, videoRef, shelf.mine, running)
+  const busy = model.capturing > 0 || model.training
+  const guard = useItemGuard({
+    videoRef,
+    slots: shelf.mine,
+    presence: model.presence,
+    running,
+    busy,
+    serverArmed: device ? device.armed : null,
+  })
 
   // 自分の端末情報を読む（RLS により自分の行しか見えない）
   useEffect(() => {
     supabase
       .from('devices')
-      .select('name, kind')
+      .select('name, kind, armed')
       .eq('id', userId)
       .maybeSingle()
       .then(({ data, error }) => {
@@ -182,6 +193,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
 
   async function start() {
     setMessage('')
+    unlockAudio() // ボタンを押したこのときに、サイレンを鳴らせるようにしておく
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
@@ -240,6 +252,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
           {isShelf && <SlotOverlay shelf={shelf} presence={model.presence} />}
         </div>
         {isShelf && <SlotDrawBar shelf={shelf} />}
+        {isShelf && <MissingBanner g={guard} />}
 
         {!running ? (
           <button onClick={start} disabled={!device}>
@@ -274,8 +287,12 @@ export default function DeviceHome({ userId }: { userId: string }) {
         {message && <p className="error">{message}</p>}
       </section>
 
-      {isShelf && <SlotPanel shelf={shelf} deviceId={userId} cameraOn={running} />}
-      {isShelf && <ModelPanel m={model} slots={shelf.mine} cameraOn={running} />}
+      {isShelf && <SlotPanel shelf={shelf} deviceId={userId} cameraOn={running} locked={guard.armed} />}
+      {isShelf && <ModelPanel m={model} slots={shelf.mine} cameraOn={running} locked={guard.armed} />}
+      {isShelf && (
+        <GuardPanel g={guard} slots={shelf.mine} hasModel={model.saved !== null} busy={busy} cameraOn={running} />
+      )}
+      {isShelf && <AlarmOverlay g={guard} slots={shelf.mine} />}
 
       <p className="muted small">テスト：レンズを手でふさぐと、約 1.5 秒で SABOTAGE になります。</p>
     </main>
