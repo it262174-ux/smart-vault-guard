@@ -4,6 +4,7 @@ import { SlotDrawBar, SlotOverlay, SlotPanel, useShelfSlots } from '../component
 import { ModelPanel, useShelfModel } from '../components/ShelfModel'
 import { AlarmOverlay, GuardPanel, MissingBanner, useItemGuard } from '../components/ShelfGuard'
 import { unlockAudio } from '../lib/siren'
+import { YoloDataPanel, useYoloData } from '../components/YoloDataPanel'
 
 type DeviceRow = { name: string; kind: string; armed: boolean }
 
@@ -56,7 +57,8 @@ export default function DeviceHome({ userId }: { userId: string }) {
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null)
   const watchRef = useRef<Watch>(freshWatch())
   const model = useShelfModel(userId, videoRef, shelf.mine, running)
-  const busy = model.capturing > 0 || model.training
+  const yolo = useYoloData(videoRef, shelf.mine, running)
+  const busy = model.capturing > 0 || model.training || yolo.capturing !== '' || yolo.progress !== null
   const guard = useItemGuard({
     videoRef,
     slots: shelf.mine,
@@ -289,6 +291,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
 
       {isShelf && <SlotPanel shelf={shelf} deviceId={userId} cameraOn={running} locked={guard.armed} />}
       {isShelf && <ModelPanel m={model} slots={shelf.mine} cameraOn={running} locked={guard.armed} />}
+      {isShelf && <YoloDataPanel y={yolo} cameraOn={running} locked={guard.armed} slotCount={shelf.mine.length} />}
       {isShelf && (
         <GuardPanel g={guard} slots={shelf.mine} hasModel={model.saved !== null} busy={busy} cameraOn={running} />
       )}
