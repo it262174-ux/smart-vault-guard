@@ -6,6 +6,7 @@ import type { Presence } from './ShelfModel'
 import type { ShelfItem } from './ShelfSlots'
 import type { Yolo } from './ShelfYolo'
 import { iou } from '../ml/yoloData'
+import { Icon } from './Icon'
 
 // ---- 設定 ----
 const ABSENT_CONFIRM_MS = 4000 // 「ない」が 4 秒続いたら盗難として報告
@@ -281,7 +282,10 @@ export function AlarmOverlay({ g, slots }: { g: ItemGuard; slots: ShelfItem[] })
   return (
     <div className="alarm-overlay" role="alert">
       <div className="alarm-box">
-        <p className="alarm-title">🚨 盗難の可能性</p>
+        <p className="alarm-title">
+          <Icon name="siren" size={30} />
+          盗難の可能性
+        </p>
         <p className="alarm-items">「{names.join('」「')}」が定位置から消えました</p>
         <p className="small">写真 3 枚を付けて、管理画面に記録しました。</p>
         <button onClick={g.mute}>音を止める</button>
@@ -295,7 +299,8 @@ export function MissingBanner({ g }: { g: ItemGuard }) {
   if (g.missing.length === 0) return null
   return (
     <div className="alert" role="alert">
-      🚨 持ち出し検知：{g.missing.map((it) => it.display_name).join('、')}（定位置に戻すと自動で解除）
+      <Icon name="siren" />
+      持ち出し検知：{g.missing.map((it) => it.display_name).join('、')}（定位置に戻すと自動で解除）
     </div>
   )
 }
@@ -305,7 +310,8 @@ export function MovedBanner({ g }: { g: ItemGuard }) {
   if (g.moved.length === 0) return null
   return (
     <div className="notice" role="status">
-      ⚠ 場所違い：{g.moved.map((it) => it.display_name).join('、')}（棚の別の場所にあります。定位置に戻してください）
+      <Icon name="alert" />
+      場所違い：{g.moved.map((it) => it.display_name).join('、')}（棚の別の場所にあります。定位置に戻してください）
     </div>
   )
 }
@@ -326,7 +332,10 @@ export function GuardPanel({
 }) {
   return (
     <section className="card stack">
-      <h2>盗難アラーム（警備モード）</h2>
+      <h2>
+        <Icon name="lock" />
+        盗難アラーム（警備モード）
+      </h2>
       <div className="row guard-row">
         <button
           className={g.armed ? 'danger' : ''}

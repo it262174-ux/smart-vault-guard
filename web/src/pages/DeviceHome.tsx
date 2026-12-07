@@ -8,6 +8,17 @@ import { YoloOverlay, YoloPanel, useYolo } from '../components/ShelfYolo'
 import { unlockAudio } from '../lib/siren'
 import { YoloDataPanel, useYoloData } from '../components/YoloDataPanel'
 import { EntrancePanel, FaceInstruction, FaceOverlay, useEntranceFace } from '../components/EntranceFace'
+import { Icon, type IconName } from '../components/Icon'
+
+// 棚スマホの下のタブ（カメラはいつも上に出したまま、下の設定だけを切りかえる）
+type Tab = 'guard' | 'slots' | 'ai' | 'yolo' | 'eval'
+const TABS: { id: Tab; label: string; icon: IconName }[] = [
+  { id: 'guard', label: '警備', icon: 'lock' },
+  { id: 'slots', label: '枠', icon: 'frame' },
+  { id: 'ai', label: 'AI 学習', icon: 'cpu' },
+  { id: 'yolo', label: 'YOLO', icon: 'crosshair' },
+  { id: 'eval', label: '評価', icon: 'flask' },
+]
 
 type DeviceRow = { name: string; kind: string; armed: boolean }
 
@@ -44,6 +55,7 @@ const freshWatch = (): Watch => ({
 })
 
 export default function DeviceHome({ userId }: { userId: string }) {
+  const [tab, setTab] = useState<Tab>('guard')
   const [device, setDevice] = useState<DeviceRow | null>(null)
   const [running, setRunning] = useState(false)
   const [brightness, setBrightness] = useState<number | null>(null)
@@ -244,10 +256,18 @@ export default function DeviceHome({ userId }: { userId: string }) {
 
   return (
     <main className="page narrow">
-      <h1>{device?.name ?? '端末'}</h1>
-      <p className="muted">
-        {device ? `種類：${device.kind === 'ENTRANCE' ? '入口（顔認証）' : '棚（備品監視）'}` : '読み込み中…'}
-      </p>
+      <div className="dev-head">
+        <span className="logo">
+          <Icon name={isEntrance ? 'scanFace' : 'camera'} size={24} />
+        </span>
+        <div>
+          <p className="eyebrow">{isEntrance ? 'ENTRANCE NODE' : isShelf ? 'SHELF NODE' : 'DEVICE'}</p>
+          <h1>{device?.name ?? '端末'}</h1>
+          <p className="muted small">
+            {device ? (device.kind === 'ENTRANCE' ? '入口（顔認証）' : '棚（備品監視）') : '読み込み中…'}
+          </p>
+        </div>
+      </div>
 
       <section className="card stack">
         <div className={'camera-wrap' + (isEntrance ? ' mirror' : '')} style={{ aspectRatio: String(aspect) }}>
@@ -263,6 +283,19 @@ export default function DeviceHome({ userId }: { userId: string }) {
           {isShelf && <YoloOverlay y={finder} slots={shelf.mine} movedIds={guard.movedIds} />}
           {isShelf && <SlotOverlay shelf={shelf} presence={model.presence} />}
           {isEntrance && running && <FaceOverlay e={entrance} />}
+          <div className="hud">
+            {running ? (
+              <span className="hud-live">
+                <i className={'led' + (problem ? ' bad' : '')} />
+                {problem ? 'ALERT' : 'LIVE'}
+              </span>
+            ) : (
+              <span className="hud-idle">
+                <Icon name="camera" size={14} />
+                CAMERA OFF
+              </span>
+            )}
+          </div>
         </div>
         {isEntrance && running && <FaceInstruction e={entrance} />}
         {isShelf && <SlotDrawBar shelf={shelf} />}
@@ -271,16 +304,18 @@ export default function DeviceHome({ userId }: { userId: string }) {
 
         {!running ? (
           <button onClick={start} disabled={!device}>
+            <Icon name="power" />
             監視スタート
           </button>
         ) : (
           <button className="secondary" onClick={stop}>
+            <Icon name="power" />
             停止
           </button>
         )}
         {running && isShelf && guard.armed && (
-          <p className="small muted">
-            警備中にカメラを止めると、1 分後に Discord へ「応答しません」と通知されます。止めるときは先に警備を OFF にしてください。
+          <p className="small warn" style={{ margin: 0 }}>
+            警備中にカメラを止めると、約 1 分後に「応答なし」として記録されます。止めるときは先に警備を OFF にしてください。
           </p>
         )}
 
@@ -303,20 +338,45 @@ export default function DeviceHome({ userId }: { userId: string }) {
           </div>
         </div>
 
-        {problem && <p className="error">⚠ {problem}</p>}
+        {problem && (
+          <p className="error" style={{ margin: 0 }}>
+            <Icon name="alert" size={16} /> {problem}
+          </p>
+        )}
         {message && <p className="error">{message}</p>}
       </section>
 
       {isEntrance && <EntrancePanel e={entrance} />}
-      {isShelf && <SlotPanel shelf={shelf} deviceId={userId} cameraOn={running} locked={guard.armed} />}
-      {isShelf && <ModelPanel m={model} slots={shelf.mine} cameraOn={running} locked={guard.armed} />}
-      {isShelf && <YoloPanel y={finder} slots={shelf.mine} presence={model.presence} movedIds={guard.movedIds} />}
-      {isShelf && <YoloDataPanel y={yolo} cameraOn={running} locked={guard.armed} slotCount={shelf.mine.length} />}
+
       {isShelf && (
-        <GuardPanel g={guard} slots={shelf.mine} hasModel={model.saved !== null} busy={busy} cameraOn={running} />
+        <>
+          <nav className="tabs" aria-label="設定">
+            {TABS.map((t) => (
+              <button key={t.id} className={'tab' + (tab === t.id ? ' on' : '')} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
+                <Icon name={t.icon} size={20} />
+                {t.label}
+              </button>
+            ))}
+          </nav>
+          <div hidden={tab !== 'guard'}>
+            <GuardPanel g={guard} slots={shelf.mine} hasModel={model.saved !== null} busy={busy} cameraOn={running} />
+          </div>
+          <div hidden={tab !== 'slots'}>
+            <SlotPanel shelf={shelf} deviceId={userId} cameraOn={running} locked={guard.armed} />
+          </div>
+          <div hidden={tab !== 'ai'}>
+            <ModelPanel m={model} slots={shelf.mine} cameraOn={running} locked={guard.armed} />
+          </div>
+          <div hidden={tab !== 'yolo'}>
+            <YoloPanel y={finder} slots={shelf.mine} presence={model.presence} movedIds={guard.movedIds} />
+            <YoloDataPanel y={yolo} cameraOn={running} locked={guard.armed} slotCount={shelf.mine.length} />
+          </div>
+          <div hidden={tab !== 'eval'}>
+            <EvalPanel g={guard} slots={shelf.mine} cameraOn={running} />
+          </div>
+          <AlarmOverlay g={guard} slots={shelf.mine} />
+        </>
       )}
-      {isShelf && <EvalPanel g={guard} slots={shelf.mine} cameraOn={running} />}
-      {isShelf && <AlarmOverlay g={guard} slots={shelf.mine} />}
 
       <p className="muted small">テスト：レンズを手でふさぐと、約 1.5 秒で SABOTAGE になります。</p>
     </main>

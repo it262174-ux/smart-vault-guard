@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ShelfItem } from './ShelfSlots'
 import type { ItemGuard } from './ShelfGuard'
 import { PLAN, TOTAL, judge, summarize, toCSV, trialAt, type Result } from '../lib/evaluation'
+import { Icon } from './Icon'
 
 // 5e 評価：50 回テスト（棚スマホの画面で、1 回ずつ「開始」を押して結果を自動で記録する）
 const KEY = 'svg-eval-v1'
@@ -104,7 +105,10 @@ export function EvalPanel({ g, slots, cameraOn }: { g: ItemGuard; slots: ShelfIt
   return (
     <section className="card stack">
       <div className="row spread">
-        <h2>評価（50 回テスト）</h2>
+        <h2 style={{ margin: 0 }}>
+          <Icon name="flask" />
+          評価（50 回テスト）
+        </h2>
         <span className="badge present">
           {results.length} / {TOTAL}
         </span>

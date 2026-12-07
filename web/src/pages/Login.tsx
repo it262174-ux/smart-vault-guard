@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
+import { Icon } from '../components/Icon'
 
 export default function Login() {
   const [email, setEmail] = useState('')
@@ -17,11 +18,17 @@ export default function Login() {
   }
 
   return (
-    <main className="page narrow">
-      <h1>Smart Vault Guard</h1>
-      <p className="muted">学校倉庫の備品見守りシステム</p>
-
+    <main className="login">
       <form onSubmit={onSubmit} className="card stack">
+        <div className="login-head">
+          <span className="logo">
+            <Icon name="shieldCheck" size={30} />
+          </span>
+          <h1>SMART VAULT GUARD</h1>
+          <p className="muted small" style={{ margin: 0 }}>
+            学校倉庫の備品見守りシステム
+          </p>
+        </div>
         <label>
           メールアドレス
           <input
@@ -44,8 +51,12 @@ export default function Login() {
         </label>
         {error && <p className="error">{error}</p>}
         <button type="submit" disabled={busy}>
+          <Icon name="lock" size={16} />
           {busy ? 'ログイン中…' : 'ログイン'}
         </button>
+        <p className="muted small" style={{ margin: 0, textAlign: 'center' }}>
+          アカウントは管理者が発行します（新規登録はできません）
+        </p>
       </form>
     </main>
   )

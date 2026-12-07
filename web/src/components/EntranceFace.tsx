@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { supabase } from '../lib/supabase'
 import { meanEmbedding, yaw, type Face } from '../ml/face'
 import type { FaceEngine } from '../ml/faceRuntime'
+import { Icon } from './Icon'
 
 // ---- 設定 ----
 const TICK_MS = 250 // 顔を探す間隔
@@ -266,9 +267,12 @@ export function EntrancePanel({ e }: { e: EntranceFace }) {
   }, [p.kind])
   return (
     <section className="card stack" ref={ref}>
-      <h2>入口（顔認証で貸出）</h2>
+      <h2>
+        <Icon name="scanFace" />
+        入口（顔認証で貸出）
+      </h2>
       <p className="muted small">
-        📷 顔の写真は保存しません。顔の特徴（128 個の数字）だけで本人確認します。登録・削除は管理者に申し出てください。
+        <Icon name="lock" size={14} /> 顔の写真は保存しません。顔の特徴（128 個の数字）だけで本人確認します。登録・削除は管理者に申し出てください。
       </p>
       {e.ms !== null && <p className="muted small">顔の検出 1 回 {e.ms} ms</p>}
       {p.kind === 'error' && (
