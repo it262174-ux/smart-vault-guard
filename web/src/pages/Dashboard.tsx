@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { beep, unlockAudio } from '../lib/siren'
 import { FaceAdmin, type PersonRow } from '../components/FaceAdmin'
+import { OpsPanel } from '../components/OpsPanel'
 
 type Device = {
   id: string
@@ -35,6 +36,7 @@ type AlarmLog = {
     snapshots?: string[]
     snapshots_skipped?: boolean
     from?: string
+    reason?: string
   }
 }
 
@@ -43,6 +45,8 @@ const EVENT_LABEL: Record<string, { text: string; cls: string }> = {
   RECOVERED: { text: '戻った', cls: 'present' },
   GUARD_ON: { text: '警備 ON', cls: 'online' },
   GUARD_OFF: { text: '警備 OFF', cls: 'borrowed' },
+  SABOTAGE: { text: '📷 カメラ妨害', cls: 'missing' },
+  OFFLINE: { text: '📴 応答なし', cls: 'borrowed' },
   AUTH_OK: { text: '本人確認 OK', cls: 'present' },
   AUTH_DENIED: { text: '未登録の顔', cls: 'borrowed' },
   SPOOF: { text: 'なりすまし疑い', cls: 'missing' },
@@ -94,7 +98,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
       supabase
         .from('audit_logs')
         .select('seq, created_at, event_type, item_id, device_id, detail')
-        .in('event_type', ['THEFT', 'RECOVERED', 'GUARD_ON', 'GUARD_OFF'])
+        .in('event_type', ['THEFT', 'RECOVERED', 'GUARD_ON', 'GUARD_OFF', 'SABOTAGE', 'OFFLINE'])
         .order('seq', { ascending: false })
         .limit(20),
       supabase
@@ -239,7 +243,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
 
       {missing.length > 0 && (
         <div className="alert big" role="alert">
-          🚨 持ち出し検知：{missing.map((it) => it.display_name).join('、')}（写真は下の「盗難アラームの記録」）
+          🚨 持ち出し検知：{missing.map((it) => it.display_name).join('、')}（写真は下の「アラームの記録」）
         </div>
       )}
       {troubled.length > 0 && (
@@ -348,7 +352,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
 
       <section className="card stack">
         <div className="row spread">
-          <h2>盗難アラームの記録</h2>
+          <h2>アラームの記録</h2>
           <button className="secondary" onClick={toggleSound}>
             {soundOn ? '🔔 通知音 ON' : '🔕 通知音 OFF'}
           </button>
@@ -361,7 +365,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
               <tr>
                 <th>時刻</th>
                 <th>出来事</th>
-                <th>備品</th>
+                <th>備品・内容</th>
                 <th>端末</th>
                 <th>写真</th>
               </tr>
@@ -376,7 +380,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
                     <td>
                       <span className={'badge ' + ev.cls}>{ev.text}</span>
                     </td>
-                    <td>{log.item_id ? itemName(log.item_id) : '—'}</td>
+                    <td>{log.item_id ? itemName(log.item_id) : (log.detail.reason ?? '—')}</td>
                     <td>{deviceName(log.device_id)}</td>
                     <td>
                       {n > 0 ? (
@@ -468,6 +472,8 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
       </section>
 
       <FaceAdmin role={role} people={people} onChanged={() => void load()} />
+
+      <OpsPanel role={role} />
 
       <section className="card">
         <h2>監査ログ</h2>
