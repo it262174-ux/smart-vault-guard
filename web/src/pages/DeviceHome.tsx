@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase'
 import { SlotDrawBar, SlotOverlay, SlotPanel, useShelfSlots } from '../components/ShelfSlots'
 import { ModelPanel, useShelfModel } from '../components/ShelfModel'
 import { AlarmOverlay, GuardPanel, MissingBanner, MovedBanner, useItemGuard } from '../components/ShelfGuard'
+import { EvalPanel } from '../components/EvalPanel'
 import { YoloOverlay, YoloPanel, useYolo } from '../components/ShelfYolo'
 import { unlockAudio } from '../lib/siren'
 import { YoloDataPanel, useYoloData } from '../components/YoloDataPanel'
@@ -314,6 +315,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
       {isShelf && (
         <GuardPanel g={guard} slots={shelf.mine} hasModel={model.saved !== null} busy={busy} cameraOn={running} />
       )}
+      {isShelf && <EvalPanel g={guard} slots={shelf.mine} cameraOn={running} />}
       {isShelf && <AlarmOverlay g={guard} slots={shelf.mine} />}
 
       <p className="muted small">テスト：レンズを手でふさぐと、約 1.5 秒で SABOTAGE になります。</p>
