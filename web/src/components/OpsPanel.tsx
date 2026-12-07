@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 
-// 運用の状態：Discord 通知の設定と、DB の定期ジョブ（pg_cron）が動いているか
+// 運用の状態：LINE 通知の設定と、DB の定期ジョブ（pg_cron）が動いているか
 type Job = {
   name: string
   schedule: string
@@ -9,7 +9,7 @@ type Job = {
   last_status: string | null
   last_run: string | null
 }
-type Ops = { discord: boolean; jobs: Job[] }
+type Ops = { line: boolean; jobs: Job[] }
 
 const JOB_TEXT: Record<string, string> = {
   'svg-offline-check': '返事のない端末を OFFLINE にする（1 分ごと）',
@@ -53,8 +53,8 @@ export function OpsPanel({ role }: { role: 'admin' | 'teacher' }) {
     setMsg('')
     const { error } = await supabase.rpc('send_test_notification')
     setSending(false)
-    if (!error) setMsg('送りました。Discord を確認してください（数秒かかります）')
-    else if (error.code === '55000') setMsg('Discord の通知先がまだ設定されていません')
+    if (!error) setMsg('送りました。LINE を確認してください（数秒かかります）')
+    else if (error.code === '55000') setMsg('LINE の通知先がまだ設定されていません')
     else setMsg('エラー：' + error.message)
   }
 
@@ -67,21 +67,17 @@ export function OpsPanel({ role }: { role: 'admin' | 'teacher' }) {
         <>
           <div className="row spread">
             <p>
-              Discord 通知：
-              {ops.discord ? (
-                <span className="badge present">設定済み</span>
-              ) : (
-                <span className="badge borrowed">未設定</span>
-              )}
+              LINE 通知：
+              {ops.line ? <span className="badge present">設定済み</span> : <span className="badge borrowed">未設定</span>}
             </p>
             {role === 'admin' && (
-              <button className="secondary" onClick={() => void sendTest()} disabled={sending || !ops.discord}>
+              <button className="secondary" onClick={() => void sendTest()} disabled={sending || !ops.line}>
                 {sending ? '送信中…' : '🔔 テスト通知を送る'}
               </button>
             )}
           </div>
           <p className="muted small">
-            通知するもの：盗難の可能性・戻った・なりすまし・カメラ妨害・警備中の端末の応答なし・警備 OFF（写真は送りません）
+            通知するもの：盗難の可能性・戻った・なりすまし・カメラ妨害・警備中の端末の応答なし・警備 OFF（写真は送りません）。LINE は無料プランで月 200 通まで。
           </p>
           {msg && <p className="small">{msg}</p>}
 
