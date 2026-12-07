@@ -6,6 +6,7 @@ import { AlarmOverlay, GuardPanel, MissingBanner, MovedBanner, useItemGuard } fr
 import { YoloOverlay, YoloPanel, useYolo } from '../components/ShelfYolo'
 import { unlockAudio } from '../lib/siren'
 import { YoloDataPanel, useYoloData } from '../components/YoloDataPanel'
+import { EntrancePanel, FaceInstruction, FaceOverlay, useEntranceFace } from '../components/EntranceFace'
 
 type DeviceRow = { name: string; kind: string; armed: boolean }
 
@@ -60,6 +61,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
   const model = useShelfModel(userId, videoRef, shelf.mine, running)
   const yolo = useYoloData(videoRef, shelf.mine, running)
   const finder = useYolo(videoRef, running && device?.kind === 'SHELF')
+  const entrance = useEntranceFace(videoRef, running, device?.kind === 'ENTRANCE')
   const busy = model.capturing > 0 || model.training || yolo.capturing !== '' || yolo.progress !== null
   const guard = useItemGuard({
     videoRef,
@@ -201,7 +203,8 @@ export default function DeviceHome({ userId }: { userId: string }) {
     unlockAudio() // ボタンを押したこのときに、サイレンを鳴らせるようにしておく
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+        // 入口スマホは人の顔を写すので前のカメラ、棚スマホは後ろのカメラ
+        video: { facingMode: device?.kind === 'ENTRANCE' ? 'user' : 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false,
       })
       streamRef.current = stream
@@ -235,6 +238,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
 
   const statusLabel = !running ? '停止中' : problem ? 'SABOTAGE' : '正常'
   const isShelf = device?.kind === 'SHELF'
+  const isEntrance = device?.kind === 'ENTRANCE'
 
   return (
     <main className="page narrow">
@@ -244,7 +248,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
       </p>
 
       <section className="card stack">
-        <div className="camera-wrap" style={{ aspectRatio: String(aspect) }}>
+        <div className={'camera-wrap' + (isEntrance ? ' mirror' : '')} style={{ aspectRatio: String(aspect) }}>
           <video
             ref={videoRef}
             muted
@@ -256,7 +260,9 @@ export default function DeviceHome({ userId }: { userId: string }) {
           />
           {isShelf && <YoloOverlay y={finder} slots={shelf.mine} movedIds={guard.movedIds} />}
           {isShelf && <SlotOverlay shelf={shelf} presence={model.presence} />}
+          {isEntrance && running && <FaceOverlay e={entrance} />}
         </div>
+        {isEntrance && running && <FaceInstruction e={entrance} />}
         {isShelf && <SlotDrawBar shelf={shelf} />}
         {isShelf && <MissingBanner g={guard} />}
         {isShelf && <MovedBanner g={guard} />}
@@ -294,6 +300,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
         {message && <p className="error">{message}</p>}
       </section>
 
+      {isEntrance && <EntrancePanel e={entrance} />}
       {isShelf && <SlotPanel shelf={shelf} deviceId={userId} cameraOn={running} locked={guard.armed} />}
       {isShelf && <ModelPanel m={model} slots={shelf.mine} cameraOn={running} locked={guard.armed} />}
       {isShelf && <YoloPanel y={finder} slots={shelf.mine} presence={model.presence} movedIds={guard.movedIds} />}
