@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { Icon } from './Icon'
 
-// 運用の状態：LINE 通知の設定と、DB の定期ジョブ（pg_cron）が動いているか
+// 運用の状態：外部通知（Discord）の設定と、DB の定期ジョブ（pg_cron）が動いているか
 type Job = {
   name: string
   schedule: string
@@ -9,7 +10,7 @@ type Job = {
   last_status: string | null
   last_run: string | null
 }
-type Ops = { line: boolean; jobs: Job[] }
+type Ops = { discord: boolean; jobs: Job[] }
 
 const JOB_TEXT: Record<string, string> = {
   'svg-offline-check': '返事のない端末を OFFLINE にする（1 分ごと）',
@@ -20,9 +21,9 @@ function statusText(j: Job): { text: string; cls: string } {
   if (!j.active) return { text: '停止中', cls: 'borrowed' }
   switch (j.last_status) {
     case 'succeeded':
-      return { text: '✅ 成功', cls: 'present' }
+      return { text: '成功', cls: 'present' }
     case 'failed':
-      return { text: '❌ 失敗', cls: 'missing' }
+      return { text: '失敗', cls: 'missing' }
     case null:
       return { text: 'まだ実行されていません', cls: '' }
     default:
@@ -53,31 +54,39 @@ export function OpsPanel({ role }: { role: 'admin' | 'teacher' }) {
     setMsg('')
     const { error } = await supabase.rpc('send_test_notification')
     setSending(false)
-    if (!error) setMsg('送りました。LINE を確認してください（数秒かかります）')
-    else if (error.code === '55000') setMsg('LINE の通知先がまだ設定されていません')
+    if (!error) setMsg('送りました。Discord を確認してください（数秒かかります）')
+    else if (error.code === '55000') setMsg('Discord の通知先がまだ設定されていません')
     else setMsg('エラー：' + error.message)
   }
 
   return (
     <section className="card stack">
-      <h2>運用の状態</h2>
+      <h2>
+        <Icon name="activity" />
+        運用の状態
+      </h2>
       {!ops ? (
         <p className="muted small">{msg || '読み込み中…'}</p>
       ) : (
         <>
           <div className="row spread">
-            <p>
-              LINE 通知：
-              {ops.line ? <span className="badge present">設定済み</span> : <span className="badge borrowed">未設定</span>}
+            <p style={{ margin: 0 }}>
+              外部通知：
+              {ops.discord ? (
+                <span className="badge present">Discord 設定済み</span>
+              ) : (
+                <span className="badge">なし（この管理画面で確認）</span>
+              )}
             </p>
-            {role === 'admin' && (
-              <button className="secondary" onClick={() => void sendTest()} disabled={sending || !ops.line}>
-                {sending ? '送信中…' : '🔔 テスト通知を送る'}
+            {role === 'admin' && ops.discord && (
+              <button className="secondary" onClick={() => void sendTest()} disabled={sending}>
+                <Icon name="bell" size={16} />
+                {sending ? '送信中…' : 'テスト通知を送る'}
               </button>
             )}
           </div>
-          <p className="muted small">
-            通知するもの：盗難の可能性・戻った・なりすまし・カメラ妨害・警備中の端末の応答なし・警備 OFF（写真は送りません）。LINE は無料プランで月 200 通まで。
+          <p className="muted small" style={{ margin: 0 }}>
+            アラーム（盗難・戻った・なりすまし・カメラ妨害・応答なし・警備 OFF）は、管理画面の「アラーム」と「概要」に出ます。
           </p>
           {msg && <p className="small">{msg}</p>}
 

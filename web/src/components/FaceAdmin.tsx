@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { meanEmbedding, yaw, type Face } from '../ml/face'
 import type { FaceEngine } from '../ml/faceRuntime'
+import { Icon } from './Icon'
 
 export type PersonRow = {
   id: string
@@ -151,7 +152,10 @@ export function FaceAdmin({ role, people, onChanged }: { role: 'admin' | 'teache
 
   return (
     <section className="card stack">
-      <h2>顔の登録者</h2>
+      <h2>
+        <Icon name="scanFace" />
+        顔の登録者
+      </h2>
       <p className="muted small">
         写真は保存しません。顔の特徴（128 個の数字）だけを保存し、照合はサーバーの中だけで行います。先生も端末も顔データは読めません。
       </p>

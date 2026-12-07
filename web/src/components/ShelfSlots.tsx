@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { presenceText, type Presence } from './ShelfModel'
+import { Icon } from './Icon'
 
 // 枠の座標は、映像の幅・高さを 1 とした割合（0〜1）
 export type Slot = { x: number; y: number; w: number; h: number }
@@ -202,7 +203,10 @@ export function SlotPanel({
 }) {
   return (
     <section className="card stack">
-      <h2>棚の枠（定位置）</h2>
+      <h2>
+        <Icon name="frame" />
+        棚の枠（定位置）
+      </h2>
       <p className="muted small">
         {locked
           ? '警備モード中は枠を変更できません。'

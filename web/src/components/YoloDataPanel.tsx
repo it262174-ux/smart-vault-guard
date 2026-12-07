@@ -3,6 +3,7 @@ import { rng } from '../ml/cnn'
 import { makeZip, type ZipEntry } from '../ml/zip'
 import { diffMask, dilate, expandBox, meanImage, randomPlacement, toYoloLine, type Box, type MaskResult } from '../ml/yoloData'
 import type { ShelfItem } from './ShelfSlots'
+import { Icon } from './Icon'
 
 // ---- 設定 ----
 const FRAME_W = 480 // 学習用の写真の横幅（YOLO は 320 で学習するので十分）
@@ -318,7 +319,10 @@ export function YoloDataPanel({
   const enough = y.counts.present >= MIN_FRAMES && y.counts.empty >= MIN_FRAMES
   return (
     <section className="card stack">
-      <h2>YOLO 学習データを作る</h2>
+      <h2>
+        <Icon name="database" />
+        YOLO 学習データを作る
+      </h2>
       <p className="muted small">
         枠の外に置かれた備品も見つけられる AI（YOLO）を Colab で学習するためのデータを、自動で作ります。箱を手で描く必要はありません。撮るときは人が映らないようにしてください。
       </p>
@@ -345,7 +349,7 @@ export function YoloDataPanel({
       </button>
       {y.warnings.map((w) => (
         <p key={w} className="small warn">
-          ⚠ {w}
+          <Icon name="alert" size={14} /> {w}
         </p>
       ))}
       {y.previews.length > 0 && (

@@ -4,6 +4,19 @@ import { configError, roleOf, supabase } from './lib/supabase'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import DeviceHome from './pages/DeviceHome'
+import { Icon } from './components/Icon'
+
+// 右上の時計（日本時間）
+function Clock() {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  return <span className="clock">{now.toLocaleString('ja-JP', { hour12: false })}</span>
+}
+
+const ROLE_LABEL: Record<string, string> = { admin: '管理者', teacher: '先生', device: '端末' }
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null)
@@ -40,13 +53,31 @@ export default function App() {
   return (
     <>
       <header className="topbar">
-        <strong>Smart Vault Guard</strong>
-        <span className="muted">
-          {session.user.email}（{role || '役割なし'}）
-        </span>
-        <button className="secondary" onClick={() => supabase.auth.signOut()}>
-          ログアウト
-        </button>
+        <div className="brand">
+          <span className="logo">
+            <Icon name="shieldCheck" size={20} />
+          </span>
+          <div>
+            <strong>SMART VAULT GUARD</strong>
+            <small>SECURITY CONSOLE</small>
+          </div>
+        </div>
+        <div className="top-right">
+          <span className="sys">
+            <i className="led" />
+            SECURE
+          </span>
+          <Clock />
+          <span className="who">
+            <Icon name="user" size={16} />
+            <span className="email">{session.user.email}</span>
+            <em>{ROLE_LABEL[role] ?? '役割なし'}</em>
+          </span>
+          <button className="secondary" onClick={() => supabase.auth.signOut()} title="ログアウト">
+            <Icon name="logout" size={16} />
+            <span className="label">ログアウト</span>
+          </button>
+        </div>
       </header>
 
       {role === 'admin' || role === 'teacher' ? (

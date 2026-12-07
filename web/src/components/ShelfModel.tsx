@@ -3,6 +3,7 @@ import { SIZE, createWork, fromJSON, predict, type EpochStats, type Net, type Ne
 import { cropSlot } from '../ml/crop'
 import type { TrainMessage, TrainRequest } from '../ml/train.worker'
 import type { ShelfItem } from './ShelfSlots'
+import { Icon } from './Icon'
 
 // ---- 設定 ----
 const CAPTURE_FRAMES = 20 // 「撮る」1 回で集める枚数（枠ごと）
@@ -292,7 +293,10 @@ export function ModelPanel({
   const epoch = m.history[m.history.length - 1]
   return (
     <section className="card stack">
-      <h2>AI 学習（ある／ない判定）</h2>
+      <h2>
+        <Icon name="cpu" />
+        AI 学習（ある／ない判定）
+      </h2>
       <p className="muted small">
         自作の小さな CNN（ライブラリなし）を、このスマホの中だけで学習します。撮った画像はサーバーに送りません。
       </p>

@@ -4,6 +4,7 @@ import type { YoloEngine } from '../ml/yoloRuntime'
 import { iou } from '../ml/yoloData'
 import type { Presence } from './ShelfModel'
 import type { ShelfItem } from './ShelfSlots'
+import { Icon } from './Icon'
 
 const SCAN_MS = 4000 // 4 秒ごとに画面全体を探す（数・場所の表示用）
 const AT_SLOT_IOU = 0.3 // 枠とこれ以上重なっていれば「定位置」
@@ -174,7 +175,10 @@ export function YoloPanel({
   const label: Record<YoloStatus, string> = { off: '止まっています', loading: '読み込み中…', ready: '準備 OK', error: '使えません' }
   return (
     <section className="card stack">
-      <h2>YOLO（どこに置いても探す AI）</h2>
+      <h2>
+        <Icon name="crosshair" />
+        YOLO（どこに置いても探す AI）
+      </h2>
       <div className="row guard-row">
         <label className="check">
           <input type="checkbox" checked={y.enabled} onChange={(e) => y.setEnabled(e.currentTarget.checked)} /> YOLO を使う
