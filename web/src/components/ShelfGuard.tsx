@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { supabase } from '../lib/supabase'
 import { sirenPlaying, startSiren, stopSiren, unlockAudio } from '../lib/siren'
+import type { GuardEvent } from '../lib/evaluation'
 import type { Presence } from './ShelfModel'
 import type { ShelfItem } from './ShelfSlots'
 import type { Yolo } from './ShelfYolo'
@@ -50,6 +51,12 @@ export function useItemGuard({
   const pending = useRef(new Set<string>())
   const known = useRef<Record<string, string>>({}) // サーバーから返ってきた最新の状態
   const alarmRef = useRef(false)
+  // 評価（5e）用：見張りで起きた出来事を時刻つきで残す（直近 200 件）
+  const events = useRef<GuardEvent[]>([])
+  const log = (type: GuardEvent['type'], id: string) => {
+    events.current.push({ t: Date.now(), type, id })
+    if (events.current.length > 200) events.current.shift()
+  }
 
   // サーバーに記録されている ON/OFF から始める
   useEffect(() => {
@@ -122,10 +129,14 @@ export function useItemGuard({
     known.current[it.id] = r.status
     setTick((n) => n + 1)
     if (r.alarm) {
+      log('alarm', it.id)
       setAlarmIds((ids) => (ids.includes(it.id) ? ids : [...ids, it.id]))
       setMuted(false)
     }
-    if (present) setAlarmIds((ids) => ids.filter((x) => x !== it.id))
+    if (present) {
+      if (r.changed) log('recovered', it.id)
+      setAlarmIds((ids) => ids.filter((x) => x !== it.id))
+    }
   }
 
   const setMoved = (id: string, on: boolean) =>
@@ -147,6 +158,7 @@ export function useItemGuard({
       return
     }
     if (mine.length > 0) {
+      log('moved', it.id)
       setMoved(it.id, true) // 別の場所にある → 場所違い（サイレンは鳴らさない）
       return
     }
@@ -168,11 +180,17 @@ export function useItemGuard({
       if (!p || p.present === null) continue // 判定中はタイマーを進めない
       const tr = (tracks.current[it.id] ??= { absentSince: null, presentSince: null, lastFail: 0, lastYolo: 0 })
       if (p.present) {
-        tr.presentSince ??= now
+        if (tr.presentSince === null) {
+          tr.presentSince = now
+          log('present', it.id)
+        }
         tr.absentSince = null
         if (movedIds.includes(it.id)) setMoved(it.id, false) // 定位置に戻った
       } else {
-        tr.absentSince ??= now
+        if (tr.absentSince === null) {
+          tr.absentSince = now
+          log('absent', it.id)
+        }
         tr.presentSince = null
       }
       if (pending.current.has(it.id) || now - tr.lastFail < RETRY_MS) continue
@@ -242,6 +260,7 @@ export function useItemGuard({
     movedIds,
     message,
     testSiren,
+    events,
   }
 }
 
