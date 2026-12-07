@@ -94,6 +94,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
       p_brightness: Math.round(w.brightness),
       p_frame_diff: Number(w.diff.toFixed(2)),
       p_sabotage: w.problem !== null,
+      p_reason: w.problem, // Discord の通知に出る（例：レンズが隠されたか、真っ暗です）
     })
     if (error) {
       setMessage('heartbeat エラー：' + error.message)
@@ -275,6 +276,11 @@ export default function DeviceHome({ userId }: { userId: string }) {
           <button className="secondary" onClick={stop}>
             停止
           </button>
+        )}
+        {running && isShelf && guard.armed && (
+          <p className="small muted">
+            警備中にカメラを止めると、1 分後に Discord へ「応答しません」と通知されます。止めるときは先に警備を OFF にしてください。
+          </p>
         )}
 
         <div className="stats">

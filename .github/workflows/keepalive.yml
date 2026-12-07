@@ -1,0 +1,36 @@
+name: keep-alive
+
+# Supabase の無料プランは、しばらくアクセスがないとプロジェクトが一時停止される。
+# 2 日ごとに ping（データを何も返さない関数）を 1 回だけ呼んで、止まらないようにする。
+on:
+  schedule:
+    - cron: '17 3 */2 * *' # UTC 3:17 = 日本 12:17（0 分ちょうどは混むので少しずらす）
+  workflow_dispatch: # Actions の画面から手動でも動かせる
+
+permissions: {} # GitHub のトークンは何も使わない
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Supabase に ping
+        env:
+          # 秘密ではない値（ブラウザにも入っている公開用のキー）なので Variables から読む
+          URL: ${{ vars.VITE_SUPABASE_URL }}
+          KEY: ${{ vars.VITE_SUPABASE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "::error::Variables の VITE_SUPABASE_URL / VITE_SUPABASE_KEY が設定されていません"
+            exit 1
+          fi
+          body=$(curl -sS --fail-with-body --max-time 20 --retry 3 --retry-all-errors \
+            -X POST "$URL/rest/v1/rpc/ping" \
+            -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}')
+          echo "応答: $body"
+          test "$body" = '"ok"'
