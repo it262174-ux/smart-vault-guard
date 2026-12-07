@@ -1,16 +1,10 @@
 // ============================================================
 // ブラウザの中で YOLO（ONNX）を動かす
-//   ・ONNX Runtime Web の WebAssembly 版を使う（GPU なしのスマホでも動く）
-//   ・.wasm は Vite が assets/ に入れる → 自分のサイトから配信（CSP 'self' のまま）
+//   ・ONNX Runtime Web の設定は ort.ts（顔認証と共通）
 //   ・このファイルは必要になったときだけ読み込む（最初の画面を重くしない）
 // ============================================================
-import * as ort from 'onnxruntime-web/wasm'
-import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url'
-import mjsUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url'
+import { ort } from './ort'
 import { decodeYolo, letterbox, parseMeta, toInput, type Detection, type YoloMeta } from './yolo'
-
-ort.env.wasm.wasmPaths = { wasm: wasmUrl, mjs: mjsUrl }
-ort.env.wasm.numThreads = 1 // マルチスレッドには特別なヘッダー（COOP/COEP）が必要なので 1 本で動かす
 
 export type YoloEngine = {
   meta: YoloMeta
