@@ -12,9 +12,10 @@ export const configError =
 export const supabase = createClient(url ?? 'http://127.0.0.1:54321', key ?? 'missing-key')
 
 // ログインアカウントの役割は app_metadata.role（本人は変更できない）
-export type AppRole = 'admin' | 'teacher' | 'device' | ''
+//   admin（管理者）・teacher（先生：見るだけ）・device（見張りスマホ）・trainer（Colab 用。画面は使わない）
+export type AppRole = 'admin' | 'teacher' | 'device' | 'trainer' | ''
 
 export function roleOf(appMetadata: Record<string, unknown> | undefined): AppRole {
   const r = appMetadata?.role
-  return r === 'admin' || r === 'teacher' || r === 'device' ? r : ''
+  return r === 'admin' || r === 'teacher' || r === 'device' || r === 'trainer' ? r : ''
 }

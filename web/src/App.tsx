@@ -16,7 +16,7 @@ function Clock() {
   return <span className="clock">{now.toLocaleString('ja-JP', { hour12: false })}</span>
 }
 
-const ROLE_LABEL: Record<string, string> = { admin: '管理者', teacher: '先生', device: '端末' }
+const ROLE_LABEL: Record<string, string> = { admin: '管理者', teacher: '先生', device: '見張りスマホ', trainer: 'Colab 用' }
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null)
@@ -84,6 +84,10 @@ export default function App() {
         <Dashboard role={role} />
       ) : role === 'device' ? (
         <DeviceHome userId={session.user.id} />
+      ) : role === 'trainer' ? (
+        <main className="page">
+          <p className="muted">これは Colab で AI を学習するためのアカウントです。管理画面は使えません。</p>
+        </main>
       ) : (
         <main className="page">
           <p className="error">

@@ -1,6 +1,7 @@
 // ============================================================
 // ブラウザの中で YOLO（ONNX）を動かす
-//   ・ONNX Runtime Web の設定は ort.ts（顔認証と共通）
+//   ・ONNX Runtime Web の設定は ort.ts
+//   ・モデルは Colab で学習した自分のもの（Storage の署名つき URL）か、最初から入っているもの
 //   ・このファイルは必要になったときだけ読み込む（最初の画面を重くしない）
 // ============================================================
 import { ort } from './ort'
@@ -12,18 +13,20 @@ export type YoloEngine = {
   detect: (video: HTMLVideoElement) => Promise<{ dets: Detection[]; ms: number } | null>
 }
 
-export async function loadYolo(base = '/models/svg-yolo'): Promise<YoloEngine> {
+export async function loadYolo(
+  src: { json: string; onnx: string } = { json: '/models/svg-yolo.json', onnx: '/models/svg-yolo.onnx' },
+): Promise<YoloEngine> {
   // ① 設定ファイル（クラス名など）。無いと Firebase は index.html を返すので、JSON として読めるかで判断
   let meta: YoloMeta
   try {
-    const res = await fetch(base + '.json', { cache: 'no-cache' })
+    const res = await fetch(src.json, { cache: 'no-cache' })
     meta = parseMeta(await res.json())
   } catch {
     throw new Error('モデルの設定ファイル（svg-yolo.json）が見つかりません')
   }
 
   // ② モデル本体
-  const session = await ort.InferenceSession.create(base + '.onnx', {
+  const session = await ort.InferenceSession.create(src.onnx, {
     executionProviders: ['wasm'],
     graphOptimizationLevel: 'all',
   })

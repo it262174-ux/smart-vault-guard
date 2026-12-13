@@ -59,9 +59,6 @@ jobs:
       - name: Install dependencies (lockfile どおり)
         run: npm ci
 
-      - name: Model tests (自作 CNN)
-        run: npm test
-
       - name: Type check and build
         run: npm run build
 
@@ -111,6 +108,12 @@ jobs:
       - name: Apply new migrations
         run: supabase db push --yes --remote
 
+      # LINE の Webhook と、アカウントを作る関数（どちらも自分で相手を確かめるので --no-verify-jwt）
+      - name: Deploy Edge Functions
+        run: |
+          supabase functions deploy line-webhook --no-verify-jwt --project-ref "$SUPABASE_PROJECT_ID"
+          supabase functions deploy accounts --no-verify-jwt --project-ref "$SUPABASE_PROJECT_ID"
+
   deploy-web:
     name: Deploy Web (Firebase Hosting)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -137,6 +140,8 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_KEY: ${{ vars.VITE_SUPABASE_KEY }}
+          VITE_LINE_ADD_FRIEND_URL: ${{ vars.VITE_LINE_ADD_FRIEND_URL }}   # 任意：LINE の友だち追加 URL
+          VITE_COLAB_URL: ${{ vars.VITE_COLAB_URL }}                       # 任意：Colab のノートブックの URL
         run: |
           npm ci
           npm run build

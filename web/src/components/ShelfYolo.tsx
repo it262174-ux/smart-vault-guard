@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { supabase } from '../lib/supabase'
 import type { Detection, YoloMeta } from '../ml/yolo'
 import type { YoloEngine } from '../ml/yoloRuntime'
 import { iou } from '../ml/yoloData'
@@ -8,12 +9,27 @@ import { Icon } from './Icon'
 
 const SCAN_MS = 4000 // 4 秒ごとに画面全体を探す（数・場所の表示用）
 const AT_SLOT_IOU = 0.3 // 枠とこれ以上重なっていれば「定位置」
-const ENABLED_KEY = 'svg.yolo.enabled'
+const ENABLED_KEY = 'svg.ai.advanced' // AI モード：標準（false・最初はこちら）／アドバンス（true）
 
 export type YoloStatus = 'off' | 'loading' | 'ready' | 'error'
 
-// YOLO（どこに置いても探す AI）を読み込んで、必要なときに動かす
-export function useYolo(videoRef: RefObject<HTMLVideoElement | null>, running: boolean) {
+export type ModelFrom = 'mine' | 'builtin'
+
+// 使うモデルの場所：Colab で学習した自分のモデル（Storage の models/<端末 ID>/）があればそれ、なければ最初から入っているモデル
+async function modelSource(userId: string): Promise<{ json: string; onnx: string; from: ModelFrom }> {
+  const base = `${userId}/svg-yolo`
+  const [j, o] = await Promise.all([
+    supabase.storage.from('models').createSignedUrl(base + '.json', 3600),
+    supabase.storage.from('models').createSignedUrl(base + '.onnx', 3600),
+  ])
+  if (!j.error && !o.error && j.data?.signedUrl && o.data?.signedUrl) {
+    return { json: j.data.signedUrl, onnx: o.data.signedUrl, from: 'mine' }
+  }
+  return { json: '/models/svg-yolo.json', onnx: '/models/svg-yolo.onnx', from: 'builtin' }
+}
+
+// YOLO（どこに置いても探す AI）を読み込んで、必要なときに動かす。アドバンスモードのときだけ
+export function useYolo(videoRef: RefObject<HTMLVideoElement | null>, running: boolean, userId: string) {
   const engineRef = useRef<YoloEngine | null>(null)
   const loadingRef = useRef(false)
   const [status, setStatus] = useState<YoloStatus>('off')
@@ -23,11 +39,12 @@ export function useYolo(videoRef: RefObject<HTMLVideoElement | null>, running: b
   const [dets, setDets] = useState<Detection[]>([])
   const [scannedAt, setScannedAt] = useState<number | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [from, setFrom] = useState<ModelFrom | null>(null)
   const [enabled, setEnabledState] = useState(() => {
     try {
-      return localStorage.getItem(ENABLED_KEY) !== 'false'
+      return localStorage.getItem(ENABLED_KEY) === 'true'
     } catch {
-      return true
+      return false
     }
   })
 
@@ -46,8 +63,11 @@ export function useYolo(videoRef: RefObject<HTMLVideoElement | null>, running: b
     loadingRef.current = true
     setStatus('loading')
     setError('')
-    import('../ml/yoloRuntime')
-      .then((m) => m.loadYolo())
+    Promise.all([import('../ml/yoloRuntime'), modelSource(userId)])
+      .then(([m, src]) => {
+        setFrom(src.from)
+        return m.loadYolo(src)
+      })
       .then((engine) => {
         engineRef.current = engine
         setMeta(engine.meta)
@@ -60,7 +80,7 @@ export function useYolo(videoRef: RefObject<HTMLVideoElement | null>, running: b
       .finally(() => {
         loadingRef.current = false
       })
-  }, [running, enabled, attempt])
+  }, [running, enabled, attempt, userId])
 
   const ready = status === 'ready' && enabled && running
 
@@ -108,7 +128,16 @@ export function useYolo(videoRef: RefObject<HTMLVideoElement | null>, running: b
     ready,
     detect,
     nameOf,
+    from,
     retry: () => {
+      setStatus('off')
+      setAttempt((n) => n + 1)
+    },
+    // Colab で新しいモデルができたら、読み込み直す
+    reload: () => {
+      engineRef.current = null
+      setMeta(null)
+      setDets([])
       setStatus('off')
       setAttempt((n) => n + 1)
     },
@@ -160,6 +189,37 @@ export function YoloOverlay({ y, slots, movedIds }: { y: Yolo; slots: ShelfItem[
   )
 }
 
+// AI モードを選ぶ（標準 ／ アドバンス）
+export function AiModePanel({ y }: { y: Yolo }) {
+  return (
+    <section className="card stack">
+      <h2>
+        <Icon name="cpu" />
+        AI モード
+      </h2>
+      <div className="mode-pick" role="radiogroup" aria-label="AI モード">
+        <label className={!y.enabled ? 'on' : ''}>
+          <b>
+            <input type="radio" name="ai-mode" checked={!y.enabled} onChange={() => y.setEnabled(false)} />
+            標準（おすすめ）
+          </b>
+          <span className="small muted">枠ごとの小さな AI。このスマホだけで 1 分ほどで学習できます。家や部室で気軽に使うならこれ。</span>
+        </label>
+        <label className={y.enabled ? 'on' : ''}>
+          <b>
+            <input type="radio" name="ai-mode" checked={y.enabled} onChange={() => y.setEnabled(true)} />
+            アドバンス
+          </b>
+          <span className="small muted">
+            標準に加えて YOLO が画面全体を探します。「場所違い」「すり替え」も分かり、まちがったアラームが減ります。学習は PC の Colab が自動でします（見張るのはこのスマホ）。
+          </span>
+        </label>
+      </div>
+      {y.enabled && <p className="small" style={{ margin: 0 }}>アドバンスの学習は「アドバンス」タブで（データを作る → Colab で自動学習 → 読み込む）。</p>}
+    </section>
+  )
+}
+
 // YOLO のパネル（数・場所・すり替えの疑い）
 export function YoloPanel({
   y,
@@ -177,19 +237,23 @@ export function YoloPanel({
     <section className="card stack">
       <h2>
         <Icon name="crosshair" />
-        YOLO（どこに置いても探す AI）
+        アドバンス AI（YOLO）
       </h2>
       <div className="row guard-row">
-        <label className="check">
-          <input type="checkbox" checked={y.enabled} onChange={(e) => y.setEnabled(e.currentTarget.checked)} /> YOLO を使う
-        </label>
-        <span className={'badge ' + (y.status === 'ready' ? 'online' : y.status === 'error' ? 'offline' : 'borrowed')}>
-          {y.enabled ? label[y.status] : 'OFF'}
+        <span className={'badge ' + (!y.enabled ? '' : y.status === 'ready' ? 'online' : y.status === 'error' ? 'offline' : 'borrowed')}>
+          {y.enabled ? label[y.status] : '使っていません（標準モード）'}
         </span>
+        {y.enabled && y.from && <span className="small muted">{y.from === 'mine' ? 'Colab で学習した自分のモデル' : '最初から入っているモデル（デモ用）'}</span>}
       </div>
-      <p className="muted small">
-        枠の AI が「ない」と判定したとき、YOLO が画面全体を探します。別の場所で見つかれば「場所違い」として、サイレンは鳴らしません。最初の読み込みで約 20MB の通信があります。
-      </p>
+      {!y.enabled ? (
+        <p className="muted small" style={{ margin: 0 }}>
+          「AI 学習」タブの「AI モード」でアドバンスを選ぶと使えます。下の準備（データ作り・学習）は、標準モードのままでもできます。
+        </p>
+      ) : (
+        <p className="muted small" style={{ margin: 0 }}>
+          枠の AI が「ない」と判定したとき、YOLO が画面全体を探します。別の場所で見つかれば「場所違い」として、サイレンは鳴らしません。最初の読み込みで約 20MB の通信があります。
+        </p>
+      )}
       {y.status === 'error' && y.enabled && (
         <>
           <p className="error small">YOLO が使えません：{y.error}（枠の AI だけで見張りを続けます）</p>

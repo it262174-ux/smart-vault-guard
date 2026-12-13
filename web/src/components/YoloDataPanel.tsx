@@ -4,6 +4,7 @@ import { makeZip, type ZipEntry } from '../ml/zip'
 import { diffMask, dilate, expandBox, meanImage, randomPlacement, toYoloLine, type Box, type MaskResult } from '../ml/yoloData'
 import type { ShelfItem } from './ShelfSlots'
 import { Icon } from './Icon'
+import { TrainStatus, type Train } from './TrainJob'
 
 // ---- 設定 ----
 const FRAME_W = 480 // 学習用の写真の横幅（YOLO は 320 で学習するので十分）
@@ -17,7 +18,7 @@ const JPEG_Q = 0.85
 type Patch = { cls: number; canvas: HTMLCanvasElement; w: number; h: number }
 type Labeled = { cls: number; box: Box }
 type Preview = { src: string; caption: string }
-type Result = { url: string; fileName: string; mb: number; train: number; val: number; real: number; synthetic: number; names: string[] }
+type Result = { url: string; blob: Blob; fileName: string; mb: number; train: number; val: number; real: number; synthetic: number; names: string[] }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -276,10 +277,12 @@ export function useYoloData(videoRef: RefObject<HTMLVideoElement | null>, slots:
     )
 
     const zip = makeZip(entries)
-    const url = URL.createObjectURL(new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' }))
+    const blob = new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' })
+    const url = URL.createObjectURL(blob)
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
     setResult({
       url,
+      blob,
       fileName: `svg-yolo-data-${stamp}.zip`,
       mb: zip.length / 1024 / 1024,
       ...tally,
@@ -309,11 +312,17 @@ export function YoloDataPanel({
   cameraOn,
   locked,
   slotCount,
+  train,
+  onReload,
+  usingMine,
 }: {
   y: YoloData
   cameraOn: boolean
   locked: boolean
   slotCount: number
+  train: Train
+  onReload: () => void
+  usingMine: boolean
 }) {
   const busy = y.capturing !== '' || y.progress !== null
   const enough = y.counts.present >= MIN_FRAMES && y.counts.empty >= MIN_FRAMES
@@ -321,10 +330,10 @@ export function YoloDataPanel({
     <section className="card stack">
       <h2>
         <Icon name="database" />
-        YOLO 学習データを作る
+        アドバンス AI を学習する
       </h2>
       <p className="muted small">
-        枠の外に置かれた備品も見つけられる AI（YOLO）を Colab で学習するためのデータを、自動で作ります。箱を手で描く必要はありません。撮るときは人が映らないようにしてください。
+        枠の外に置かれた備品も見つけられる AI（YOLO）の学習データを自動で作り、PC の Colab で自動学習します。箱を手で描く必要はありません。撮るときは人が映らないようにしてください。
       </p>
       {locked && <p className="small warn">警備モード中は使えません。「警備モードを OFF にする」を押してください。</p>}
       {slotCount === 0 && <p className="muted small">先に「棚の枠」で備品を囲んでください。</p>}
@@ -365,17 +374,28 @@ export function YoloDataPanel({
 
       {y.result && (
         <>
-          <h3>③ ダウンロード</h3>
-          <a className="button" href={y.result.url} download={y.result.fileName}>
-            ZIP をダウンロード（{y.result.mb.toFixed(1)} MB）
-          </a>
           <p className="small">
             学習用 {y.result.train} 枚 ／ 確認用 {y.result.val} 枚（本物 {y.result.real}・合成 {y.result.synthetic}）・クラス：
-            {y.result.names.join(', ')}
+            {y.result.names.join(', ')}（{y.result.mb.toFixed(1)} MB）
           </p>
-          <p className="muted small">この ZIP を Google ドライブに入れて、Colab のノートブックで学習します。</p>
+          <h3>③ Colab で自動学習</h3>
+          <button onClick={() => void train.start(y.result!.blob)} disabled={train.uploading || train.active}>
+            <Icon name="cpu" size={16} />
+            {train.uploading ? 'アップロード中…' : train.active ? '学習の依頼中です' : 'Colab で自動学習する'}
+          </button>
+          <details className="small muted">
+            <summary>手動で学習する（ZIP をダウンロード）</summary>
+            <p>
+              <a href={y.result.url} download={y.result.fileName}>
+                ZIP をダウンロード
+              </a>
+              して、ml/smart_vault_guard_yolo.ipynb で学習することもできます。
+            </p>
+          </details>
         </>
       )}
+      {train.msg && <p className={train.uploading ? 'muted small' : 'error small'}>{train.msg}</p>}
+      <TrainStatus t={train} onReload={onReload} usingMine={usingMine} />
       <button className="secondary" onClick={y.clear} disabled={busy || (y.counts.present === 0 && y.counts.empty === 0)}>
         撮った写真を消す
       </button>
