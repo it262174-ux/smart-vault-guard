@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { beep, unlockAudio } from '../lib/siren'
-import { FaceAdmin, type PersonRow } from '../components/FaceAdmin'
 import { OpsPanel } from '../components/OpsPanel'
+import { GuardAdmin } from '../components/GuardAdmin'
+import { LinePanel } from '../components/LinePanel'
+import { TrainAdmin } from '../components/TrainAdmin'
 import { Icon, type IconName } from '../components/Icon'
 
 type Device = {
@@ -23,21 +25,23 @@ type Item = {
   slot: unknown
 }
 
-// 盗難アラーム関係の監査ログ
+// 監査ログ（アラーム・端末の追加など）
 type AlarmLog = {
   seq: number
   created_at: string
   event_type: string
   item_id: string | null
   device_id: string | null
-  person_id?: string | null
-  decision?: string | null
   detail: {
     confidence?: number | null
     snapshots?: string[]
     snapshots_skipped?: boolean
     from?: string
     reason?: string
+    by?: string
+    name?: string
+    map50?: number | null
+    ok?: boolean
   }
 }
 
@@ -48,27 +52,24 @@ const EVENT_LABEL: Record<string, { text: string; cls: string }> = {
   GUARD_OFF: { text: '警備 OFF', cls: 'borrowed' },
   SABOTAGE: { text: 'カメラ妨害', cls: 'missing' },
   OFFLINE: { text: '応答なし', cls: 'borrowed' },
-  AUTH_OK: { text: '本人確認 OK', cls: 'present' },
-  AUTH_DENIED: { text: '未登録の顔', cls: 'borrowed' },
-  SPOOF: { text: 'なりすまし疑い', cls: 'missing' },
-  BORROW: { text: '貸出', cls: 'online' },
-  RETURN: { text: '返却', cls: 'present' },
-  ENROLL: { text: '顔を登録', cls: 'online' },
-  UNENROLL: { text: '登録を削除', cls: 'borrowed' },
+  PIN_FAILED: { text: 'PIN 5 回ミス', cls: 'missing' },
+  DEVICE_PAIRED: { text: '端末を追加', cls: 'online' },
+  LINE_LINKED: { text: 'LINE 連携', cls: 'online' },
+  MODEL_TRAINED: { text: 'AI 学習', cls: 'present' },
 }
-const ALARM_EVENTS = ['THEFT', 'RECOVERED', 'GUARD_ON', 'GUARD_OFF', 'SABOTAGE', 'OFFLINE']
-const ENTRANCE_EVENTS = ['AUTH_OK', 'AUTH_DENIED', 'SPOOF', 'BORROW', 'RETURN', 'ENROLL', 'UNENROLL']
-const CANDIDATE_MIN = 30 // 盗難の何分前までの入口の記録を「候補」として出すか
+const ALARM_EVENTS = ['THEFT', 'RECOVERED', 'GUARD_ON', 'GUARD_OFF', 'SABOTAGE', 'OFFLINE', 'PIN_FAILED']
+const OTHER_EVENTS = ['DEVICE_PAIRED', 'LINE_LINKED', 'MODEL_TRAINED'] // 「最近の出来事」にだけ出す
 const PHOTO_LABELS = ['直前', '消えた瞬間', '確定時']
 
 // 左のメニュー（URL の # に入れておくと、再読み込みしても同じ画面に戻る）
-type View = 'overview' | 'alarms' | 'items' | 'entrance' | 'people' | 'ops' | 'audit'
+type View = 'overview' | 'alarms' | 'items' | 'guard' | 'notify' | 'training' | 'ops' | 'audit'
 const MENU: { id: View; label: string; icon: IconName }[] = [
   { id: 'overview', label: '概要', icon: 'grid' },
   { id: 'alarms', label: 'アラーム', icon: 'siren' },
   { id: 'items', label: '備品', icon: 'box' },
-  { id: 'entrance', label: '入口の記録', icon: 'door' },
-  { id: 'people', label: '顔の登録', icon: 'scanFace' },
+  { id: 'guard', label: '端末と警備', icon: 'lock' },
+  { id: 'notify', label: '通知（LINE）', icon: 'bell' },
+  { id: 'training', label: 'アドバンス AI', icon: 'cpu' },
   { id: 'ops', label: '運用の状態', icon: 'activity' },
   { id: 'audit', label: '監査ログ', icon: 'chain' },
 ]
@@ -104,14 +105,12 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
   const [photos, setPhotos] = useState<string[]>([])
   const [photoMsg, setPhotoMsg] = useState('')
   const [soundOn, setSoundOn] = useState(false)
-  const [entranceLogs, setEntranceLogs] = useState<AlarmLog[]>([])
-  const [people, setPeople] = useState<PersonRow[]>([])
-  const [candidates, setCandidates] = useState<AlarmLog[] | null>(null)
+  const [otherLogs, setOtherLogs] = useState<AlarmLog[]>([])
   const lastTheft = useRef<number | null>(null) // 新しい盗難ログが来たら音を鳴らすため
   const soundRef = useRef(false)
 
   const load = useCallback(async () => {
-    const [d, i, l, e, p] = await Promise.all([
+    const [d, i, l, o] = await Promise.all([
       supabase.from('devices').select('id, name, kind, status, last_seen_at, armed').order('name'),
       supabase.from('items').select('id, class_name, display_name, risk_tier, status, slot').order('class_name'),
       supabase
@@ -122,13 +121,12 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
         .limit(20),
       supabase
         .from('audit_logs')
-        .select('seq, created_at, event_type, item_id, device_id, person_id, decision, detail')
-        .in('event_type', ENTRANCE_EVENTS)
+        .select('seq, created_at, event_type, item_id, device_id, detail')
+        .in('event_type', OTHER_EVENTS)
         .order('seq', { ascending: false })
-        .limit(15),
-      supabase.from('people').select('id, student_no, display_name, role, consent_at, delete_after').order('student_no'),
+        .limit(8),
     ])
-    const err = d.error ?? i.error ?? l.error ?? e.error ?? p.error
+    const err = d.error ?? i.error ?? l.error ?? o.error
     if (err) {
       setError(err.message)
       return
@@ -137,8 +135,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
     setItems((i.data ?? []) as Item[])
     const rows = (l.data ?? []) as AlarmLog[]
     setLogs(rows)
-    setEntranceLogs((e.data ?? []) as AlarmLog[])
-    setPeople((p.data ?? []) as PersonRow[])
+    setOtherLogs((o.data ?? []) as AlarmLog[])
     setError(null)
 
     // 新しい盗難ログが増えたら「ピピピッ」（通知音を ON にしたときだけ）
@@ -210,19 +207,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
     }
     setOpenSeq(log.seq)
     setPhotos([])
-    setCandidates(null)
     setPhotoMsg('読み込み中…')
-    // 「誰が」の候補：盗難の 30 分前から、入口で確認された人
-    const to = new Date(log.created_at)
-    const from = new Date(to.getTime() - CANDIDATE_MIN * 60_000)
-    void supabase
-      .from('audit_logs')
-      .select('seq, created_at, event_type, item_id, device_id, person_id, decision, detail')
-      .in('event_type', ['AUTH_OK', 'AUTH_DENIED', 'SPOOF'])
-      .gte('created_at', from.toISOString())
-      .lte('created_at', to.toISOString())
-      .order('seq', { ascending: false })
-      .then(({ data }) => setCandidates((data ?? []) as AlarmLog[]))
     const ids = log.detail.snapshots ?? []
     const results = await Promise.all(ids.map((id) => supabase.rpc('get_snapshot', { p_id: id })))
     const bad = results.find((r) => r.error)
@@ -247,22 +232,26 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
   const itemName = (id: string | null) => items.find((it) => it.id === id)?.display_name ?? '—'
   const deviceName = (id: string | null) => devices.find((d) => d.id === id)?.name ?? '—'
   const opened = logs.find((l) => l.seq === openSeq)
-  const personName = (id: string | null | undefined) => (id ? people.find((p) => p.id === id)?.display_name ?? '（削除された登録者）' : '—')
-  const entranceText = (l: AlarmLog) =>
-    l.event_type === 'AUTH_OK' || l.event_type === 'BORROW' || l.event_type === 'RETURN' ? personName(l.person_id)
-    : l.event_type === 'AUTH_DENIED' ? '登録されていない顔'
-    : l.event_type === 'SPOOF' ? '写真・画面の疑い'
-    : personName(l.person_id)
+  // 「最近の出来事」の説明
+  const describe = (l: AlarmLog) => {
+    if (l.item_id) return itemName(l.item_id)
+    if (l.event_type === 'DEVICE_PAIRED') return l.detail.name ?? deviceName(l.device_id)
+    if (l.event_type === 'LINE_LINKED') return 'LINE が連携されました'
+    if (l.event_type === 'MODEL_TRAINED')
+      return `${deviceName(l.device_id)}・${l.detail.ok ? `mAP50 ${l.detail.map50 ?? '—'}` : '失敗'}`
+    if (l.event_type === 'GUARD_ON' || l.event_type === 'GUARD_OFF')
+      return deviceName(l.device_id) + (l.detail.by === 'admin' ? '（管理者）' : l.detail.by === 'pin' ? '（PIN）' : '')
+    return l.detail.reason ?? deviceName(l.device_id)
+  }
 
   // 概要の数字
   const online = devices.filter((d) => deviceLabel(d) === 'ONLINE').length
   const shelves = devices.filter((d) => d.kind === 'SHELF')
   const armedCount = shelves.filter((d) => d.armed).length
   const present = items.filter((it) => it.status === 'PRESENT').length
-  const borrowed = items.filter((it) => it.status === 'BORROWED').length
   const dayAgo = Date.now() - 24 * 3600_000
   const theft24 = logs.filter((l) => l.event_type === 'THEFT' && new Date(l.created_at).getTime() >= dayAgo).length
-  const recent = [...logs, ...entranceLogs].sort((a, b) => b.seq - a.seq).slice(0, 8)
+  const recent = [...logs, ...otherLogs].sort((a, b) => b.seq - a.seq).slice(0, 8)
   const countOf: Partial<Record<View, number>> = { alarms: missing.length, overview: troubled.length }
 
   function setView(v: View) {
@@ -274,10 +263,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
     setView('alarms')
     if (openSeq !== log.seq) void openPhotos(log)
   }
-  const evOf = (l: AlarmLog) => {
-    const denied = l.event_type === 'BORROW' && l.decision !== 'ALLOW'
-    return denied ? { text: '貸出拒否', cls: 'missing' } : EVENT_LABEL[l.event_type] ?? { text: l.event_type, cls: '' }
-  }
+  const evOf = (l: AlarmLog) => EVENT_LABEL[l.event_type] ?? { text: l.event_type, cls: '' }
   const time = (iso: string) => new Date(iso).toLocaleString('ja-JP')
 
   const deviceTable = (
@@ -293,7 +279,6 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
           <thead>
             <tr>
               <th>端末</th>
-              <th>種類</th>
               <th>状態</th>
               <th>警備</th>
               <th>最終通信</th>
@@ -305,8 +290,10 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
               const label = deviceLabel(dev)
               return (
                 <tr key={dev.id}>
-                  <td>{dev.name}</td>
-                  <td>{dev.kind === 'ENTRANCE' ? '入口' : '棚'}</td>
+                  <td>
+                    {dev.name}
+                    {dev.kind === 'ENTRANCE' && <span className="muted small">（旧・入口）</span>}
+                  </td>
                   <td>
                     <span className={'badge ' + label.toLowerCase()}>{label}</span>
                   </td>
@@ -324,7 +311,16 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
           </tbody>
         </table>
       )}
-      {guardOff.length > 0 && <p className="small warn">警備モードが OFF の棚スマホ：{guardOff.map((d) => d.name).join('、')}</p>}
+      {guardOff.length > 0 && (
+        <p className="small warn">
+          警備モードが OFF の見張りスマホ：{guardOff.map((d) => d.name).join('、')}
+          {role === 'admin' && (
+            <button className="secondary" style={{ minHeight: 30, padding: '2px 10px', marginLeft: 8 }} onClick={() => setView('guard')}>
+              ON にする
+            </button>
+          )}
+        </p>
+      )}
     </section>
   )
 
@@ -418,9 +414,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
               <b>
                 {present}/{items.length}
               </b>
-              <small>
-                貸出中 {borrowed}・なし {missing.length}
-              </small>
+              <small>持ち出し検知 {missing.length}</small>
             </div>
             <div className={'kpi ' + (theft24 > 0 ? 'bad' : '')}>
               <span>
@@ -450,7 +444,7 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
                         <time>{new Date(l.created_at).toLocaleTimeString('ja-JP', { hour12: false })}</time>
                         <span className={'badge ' + ev.cls}>{ev.text}</span>
                         <span className="small">
-                          {isAlarm ? (l.item_id ? itemName(l.item_id) : (l.detail.reason ?? deviceName(l.device_id))) : entranceText(l)}
+                          {describe(l)}
                           {isAlarm && (l.detail.snapshots?.length ?? 0) > 0 && (
                             <button className="secondary" style={{ minHeight: 30, padding: '2px 8px', marginLeft: 8 }} onClick={() => showAlarm(l)}>
                               <Icon name="image" size={14} />
@@ -543,21 +537,6 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
                 <p className="muted small">
                   写真の SHA-256 は監査ログのハッシュチェーンに入っています。写真をすり替えると「ハッシュチェーンを検証」で分かります。
                 </p>
-                <h3>誰が？ — 盗難の {CANDIDATE_MIN} 分前から入口で確認された人（候補）</h3>
-                {candidates === null ? (
-                  <p className="muted small">読み込み中…</p>
-                ) : candidates.length === 0 ? (
-                  <p className="muted small">この時間、入口での記録はありません（入口を通らずに入った可能性があります）</p>
-                ) : (
-                  <ul className="result-list">
-                    {candidates.map((c) => (
-                      <li key={c.seq} className={c.event_type === 'AUTH_OK' ? '' : 'error'}>
-                        <span className="num">{new Date(c.created_at).toLocaleTimeString('ja-JP')}</span>　{entranceText(c)}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <p className="muted small">これは「その時間に入口にいた人」の一覧です。犯人と決めつけず、最終的な判断は必ず人が行ってください。</p>
               </div>
             )}
           </section>
@@ -623,50 +602,22 @@ export default function Dashboard({ role }: { role: 'admin' | 'teacher' }) {
           </section>
         </div>
 
-        {/* ---------- 入口の記録 ---------- */}
-        <div className="view" hidden={view !== 'entrance'}>
-          <p className="eyebrow">ENTRANCE</p>
-          <section className="card stack">
-            <h2>
-              <Icon name="door" />
-              入口の記録（顔認証・貸出・返却）
-            </h2>
-            {entranceLogs.length === 0 ? (
-              <p className="muted">まだ記録はありません</p>
-            ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>時刻</th>
-                    <th>出来事</th>
-                    <th>人</th>
-                    <th>備品</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {entranceLogs.map((l) => {
-                    const ev = evOf(l)
-                    return (
-                      <tr key={l.seq}>
-                        <td className="num">{time(l.created_at)}</td>
-                        <td>
-                          <span className={'badge ' + ev.cls}>{ev.text}</span>
-                        </td>
-                        <td>{entranceText(l)}</td>
-                        <td>{l.item_id ? itemName(l.item_id) : '—'}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            )}
-          </section>
+        {/* ---------- 端末と警備 ---------- */}
+        <div className="view" hidden={view !== 'guard'}>
+          <p className="eyebrow">DEVICES</p>
+          <GuardAdmin role={role} devices={devices} online={(d) => deviceLabel(d) !== 'OFFLINE'} onChanged={() => void load()} />
         </div>
 
-        {/* ---------- 顔の登録 ---------- */}
-        <div className="view" hidden={view !== 'people'}>
-          <p className="eyebrow">IDENTITIES</p>
-          <FaceAdmin role={role} people={people} onChanged={() => void load()} />
+        {/* ---------- 通知（LINE） ---------- */}
+        <div className="view" hidden={view !== 'notify'}>
+          <p className="eyebrow">NOTIFY</p>
+          <LinePanel role={role} />
+        </div>
+
+        {/* ---------- アドバンス AI ---------- */}
+        <div className="view" hidden={view !== 'training'}>
+          <p className="eyebrow">ADVANCED AI</p>
+          <TrainAdmin role={role} devices={devices} />
         </div>
 
         {/* ---------- 運用の状態 ---------- */}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { supabase } from '../lib/supabase'
 import { sirenPlaying, startSiren, stopSiren, unlockAudio } from '../lib/siren'
 import type { GuardEvent } from '../lib/evaluation'
@@ -47,6 +47,7 @@ export function useItemGuard({
   const [message, setMessage] = useState('')
   const [, setTick] = useState(0)
   const [movedIds, setMovedIds] = useState<string[]>([]) // 枠にはないが、画面のどこかにある備品
+  const [pinSet, setPinSet] = useState(false) // 管理者が PIN を決めていれば、OFF にするとき PIN が必要
   const frames = useRef<Frame[]>([])
   const tracks = useRef<Record<string, Track>>({})
   const pending = useRef(new Set<string>())
@@ -59,10 +60,18 @@ export function useItemGuard({
     if (events.current.length > 200) events.current.shift()
   }
 
-  // サーバーに記録されている ON/OFF から始める
+  // サーバーに記録されている ON/OFF から始める（管理者が遠くから切り替えたときも、ここで追いつく）
   useEffect(() => {
-    if (serverArmed !== null) setArmed(serverArmed)
+    if (serverArmed === null) return
+    setArmed(serverArmed)
+    if (!serverArmed) setAlarmIds([])
   }, [serverArmed])
+
+  // PIN が決まっているか（PIN そのものはサーバーから出てこない）
+  const refreshPin = () => {
+    void supabase.rpc('guard_pin_is_set').then(({ data }) => setPinSet(data === true))
+  }
+  useEffect(refreshPin, [])
 
   // 備品の一覧が読み直されて、サーバーの状態に追いついたら上書きをやめる
   useEffect(() => {
@@ -226,16 +235,41 @@ export function useItemGuard({
   }, [sounding])
   useEffect(() => () => stopSiren(), [])
 
-  async function toggle(next: boolean) {
+  // ON：そのまま。OFF：PIN が決まっていれば PIN が必要（まちがいが 5 回で 5 分ロック）
+  async function toggle(next: boolean, pin?: string): Promise<boolean> {
     unlockAudio() // ボタンを押したこのタイミングで、音を出せるようにしておく
-    const { data, error } = await supabase.rpc('set_guard_mode', { p_armed: next })
+    if (next) {
+      const { data, error } = await supabase.rpc('set_guard_mode', { p_armed: true })
+      if (error) {
+        setMessage('切り替えられませんでした：' + error.message)
+        return false
+      }
+      setMessage('')
+      setArmed(Boolean(data))
+      return true
+    }
+    const { data, error } = await supabase.rpc('device_guard_off', { p_pin: pin ?? null })
     if (error) {
       setMessage('切り替えられませんでした：' + error.message)
-      return
+      return false
+    }
+    const r = data as { ok: boolean; error?: string; left?: number; retry_after?: number; pin_set?: boolean }
+    if (!r.ok) {
+      setPinSet(true)
+      setMessage(
+        r.error === 'locked'
+          ? `PIN を 5 回まちがえたので、${Math.ceil((r.retry_after ?? 300) / 60)} 分待ってください（管理者に通知しました）`
+          : pin
+            ? `PIN が違います（あと ${r.left ?? 0} 回）`
+            : 'PIN を入れてください',
+      )
+      return false
     }
     setMessage('')
-    setArmed(Boolean(data))
-    if (!data) setAlarmIds([])
+    setArmed(false)
+    setAlarmIds([])
+    if (r.pin_set !== undefined) setPinSet(r.pin_set)
+    return true
   }
 
   function testSiren() {
@@ -252,6 +286,8 @@ export function useItemGuard({
     ready: serverArmed !== null,
     armed,
     toggle,
+    pinSet,
+    refreshPin,
     alarmIds,
     sounding,
     mute: () => setMuted(true),
@@ -270,7 +306,6 @@ export type ItemGuard = ReturnType<typeof useItemGuard>
 const STATUS_LABEL: Record<string, string> = {
   PRESENT: 'ある',
   MISSING: '持ち出し検知',
-  BORROWED: '貸出中',
   OCCLUDED: '見えない',
   ALERT: '要確認',
 }
@@ -330,6 +365,30 @@ export function GuardPanel({
   busy: boolean
   cameraOn: boolean
 }) {
+  const [askPin, setAskPin] = useState(false)
+  const [pin, setPin] = useState('')
+  const [sending, setSending] = useState(false)
+
+  async function onMainButton() {
+    if (g.armed && g.pinSet) {
+      setAskPin(true) // PIN を聞いてから OFF にする
+      return
+    }
+    setSending(true)
+    const done = await g.toggle(!g.armed)
+    setSending(false)
+    if (!done && g.armed) setAskPin(true) // サーバーで PIN が必要と分かったとき
+  }
+
+  async function offWithPin(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setSending(true)
+    const done = await g.toggle(false, pin)
+    setSending(false)
+    setPin('')
+    if (done) setAskPin(false)
+  }
+
   return (
     <section className="card stack">
       <h2>
@@ -339,15 +398,46 @@ export function GuardPanel({
       <div className="row guard-row">
         <button
           className={g.armed ? 'danger' : ''}
-          onClick={() => void g.toggle(!g.armed)}
-          disabled={!g.ready || (!g.armed && !hasModel)}
+          onClick={() => void onMainButton()}
+          disabled={!g.ready || sending || (!g.armed && !hasModel) || (g.armed && askPin)}
         >
+          <Icon name={g.armed ? 'unlock' : 'lock'} size={16} />
           {g.armed ? '警備モードを OFF にする' : '警備モードを ON にする'}
         </button>
         <span className={'badge ' + (g.armed ? 'present' : 'offline')}>{g.armed ? '警備中' : 'OFF'}</span>
       </div>
+      {g.armed && askPin && (
+        <form className="pin-row" onSubmit={(e) => void offWithPin(e)}>
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={8}
+            size={8}
+            value={pin}
+            onChange={(e) => setPin(e.target.value.replace(/[^0-9０-９]/g, '').normalize('NFKC'))}
+            placeholder="PIN"
+            aria-label="PIN"
+            autoFocus
+          />
+          <button type="submit" className="danger" disabled={sending || pin.length < 4}>
+            OFF にする
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setAskPin(false)
+              setPin('')
+            }}
+          >
+            やめる
+          </button>
+        </form>
+      )}
       <p className="muted small">
-        ON の間、AI が「ない」と 4 秒続けて判定すると、写真 3 枚（直前・消えた瞬間・確定時）を付けてサーバーに記録し、サイレンを鳴らします。ON／OFF の切り替えも記録されます。
+        ON の間、AI が「ない」と 4 秒続けて判定すると、写真 3 枚（直前・消えた瞬間・確定時）を付けてサーバーに記録し、サイレンを鳴らして LINE に知らせます。
+        {g.pinSet ? ' OFF にするには PIN が必要です（管理者は管理画面からいつでも切り替えられます）。' : ' 管理画面で PIN を決めると、OFF にするとき PIN が必要になります。'}
       </p>
       {!hasModel && <p className="muted small">先に「AI 学習」でモデルを作ってください。</p>}
       {g.armed && !cameraOn && <p className="error small">カメラが止まっています。「監視スタート」を押してください。</p>}

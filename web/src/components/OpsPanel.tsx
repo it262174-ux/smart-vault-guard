@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { Icon } from './Icon'
 
-// 運用の状態：外部通知（Discord）の設定と、DB の定期ジョブ（pg_cron）が動いているか
+// 運用の状態：外部通知（LINE・Discord）の設定と、DB の定期ジョブ（pg_cron）が動いているか
 type Job = {
   name: string
   schedule: string
@@ -10,11 +10,11 @@ type Job = {
   last_status: string | null
   last_run: string | null
 }
-type Ops = { discord: boolean; jobs: Job[] }
+type Ops = { discord: boolean; line?: boolean; line_links?: number; jobs: Job[] }
 
 const JOB_TEXT: Record<string, string> = {
   'svg-offline-check': '返事のない端末を OFFLINE にする（1 分ごと）',
-  'svg-retention': '古い写真・削除予定日を過ぎた顔データを消す（毎日 3:00）',
+  'svg-retention': '30 日より古い写真を消す（毎日 3:00）',
 }
 
 function statusText(j: Job): { text: string; cls: string } {
@@ -54,8 +54,8 @@ export function OpsPanel({ role }: { role: 'admin' | 'teacher' }) {
     setMsg('')
     const { error } = await supabase.rpc('send_test_notification')
     setSending(false)
-    if (!error) setMsg('送りました。Discord を確認してください（数秒かかります）')
-    else if (error.code === '55000') setMsg('Discord の通知先がまだ設定されていません')
+    if (!error) setMsg('送りました。LINE / Discord を確認してください（数秒かかります）')
+    else if (error.code === '55000') setMsg('通知先がまだありません（「通知」で LINE を連携してください）')
     else setMsg('エラー：' + error.message)
   }
 
@@ -72,13 +72,14 @@ export function OpsPanel({ role }: { role: 'admin' | 'teacher' }) {
           <div className="row spread">
             <p style={{ margin: 0 }}>
               外部通知：
-              {ops.discord ? (
-                <span className="badge present">Discord 設定済み</span>
+              {ops.line && (ops.line_links ?? 0) > 0 ? (
+                <span className="badge present">LINE {ops.line_links} 人</span>
               ) : (
-                <span className="badge">なし（この管理画面で確認）</span>
-              )}
+                <span className="badge">LINE なし</span>
+              )}{' '}
+              {ops.discord ? <span className="badge present">Discord 設定済み</span> : <span className="badge">Discord なし</span>}
             </p>
-            {role === 'admin' && ops.discord && (
+            {role === 'admin' && (ops.discord || (ops.line && (ops.line_links ?? 0) > 0)) && (
               <button className="secondary" onClick={() => void sendTest()} disabled={sending}>
                 <Icon name="bell" size={16} />
                 {sending ? '送信中…' : 'テスト通知を送る'}
@@ -86,7 +87,7 @@ export function OpsPanel({ role }: { role: 'admin' | 'teacher' }) {
             )}
           </div>
           <p className="muted small" style={{ margin: 0 }}>
-            アラーム（盗難・戻った・なりすまし・カメラ妨害・応答なし・警備 OFF）は、管理画面の「アラーム」と「概要」に出ます。
+            アラーム（盗難・戻った・カメラ妨害・応答なし・警備 OFF・PIN のまちがい）は、通知先と、管理画面の「アラーム」「概要」に出ます。
           </p>
           {msg && <p className="small">{msg}</p>}
 
