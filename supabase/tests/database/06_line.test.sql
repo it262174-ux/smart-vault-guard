@@ -48,7 +48,7 @@ select ok((select convert_from(body, 'UTF8')::jsonb #>> '{messages,0,text}' from
 -- ---------- 画面から ----------
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"00000000-0000-0000-0000-0000000006f1","role":"authenticated","app_metadata":{"role":"teacher"}}';
-select is(public.ops_status() - 'jobs', '{"line": true}'::jsonb, '運用の状態は LINE だけ（トークンや ID は返さない）');
+select is(public.ops_status() - 'jobs', '{"line": true, "line_links": 2}'::jsonb, '運用の状態は LINE だけ（トークンや ID は返さず、人数だけ）');
 set local request.jwt.claims to '{"sub":"00000000-0000-0000-0000-0000000006f2","role":"authenticated","app_metadata":{"role":"admin"}}';
 select lives_ok($$select public.send_test_notification()$$, '管理者はテスト通知を送れる');
 reset role;

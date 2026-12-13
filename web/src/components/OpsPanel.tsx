@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { Icon } from './Icon'
 
-// 運用の状態：外部通知（LINE・Discord）の設定と、DB の定期ジョブ（pg_cron）が動いているか
+// 運用の状態：LINE 通知の設定と、DB の定期ジョブ（pg_cron）が動いているか
 type Job = {
   name: string
   schedule: string
@@ -10,7 +10,7 @@ type Job = {
   last_status: string | null
   last_run: string | null
 }
-type Ops = { discord: boolean; line?: boolean; line_links?: number; jobs: Job[] }
+type Ops = { line: boolean; line_links?: number; jobs: Job[] }
 
 const JOB_TEXT: Record<string, string> = {
   'svg-offline-check': '返事のない端末を OFFLINE にする（1 分ごと）',
@@ -54,7 +54,7 @@ export function OpsPanel({ role }: { role: 'admin' | 'teacher' }) {
     setMsg('')
     const { error } = await supabase.rpc('send_test_notification')
     setSending(false)
-    if (!error) setMsg('送りました。LINE / Discord を確認してください（数秒かかります）')
+    if (!error) setMsg('送りました。LINE を確認してください（数秒かかります）')
     else if (error.code === '55000') setMsg('通知先がまだありません（「通知」で LINE を連携してください）')
     else setMsg('エラー：' + error.message)
   }
@@ -71,15 +71,14 @@ export function OpsPanel({ role }: { role: 'admin' | 'teacher' }) {
         <>
           <div className="row spread">
             <p style={{ margin: 0 }}>
-              外部通知：
-              {ops.line && (ops.line_links ?? 0) > 0 ? (
-                <span className="badge present">LINE {ops.line_links} 人</span>
+              LINE 通知：
+              {ops.line ? (
+                <span className="badge present">{ops.line_links ?? 0} 人に届く</span>
               ) : (
-                <span className="badge">LINE なし</span>
-              )}{' '}
-              {ops.discord ? <span className="badge present">Discord 設定済み</span> : <span className="badge">Discord なし</span>}
+                <span className="badge borrowed">未設定（「通知（LINE）」で連携）</span>
+              )}
             </p>
-            {role === 'admin' && (ops.discord || (ops.line && (ops.line_links ?? 0) > 0)) && (
+            {role === 'admin' && ops.line && (
               <button className="secondary" onClick={() => void sendTest()} disabled={sending}>
                 <Icon name="bell" size={16} />
                 {sending ? '送信中…' : 'テスト通知を送る'}

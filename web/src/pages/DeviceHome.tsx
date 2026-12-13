@@ -126,7 +126,7 @@ export default function DeviceHome({ userId }: { userId: string }) {
       p_brightness: Math.round(w.brightness),
       p_frame_diff: Number(w.diff.toFixed(2)),
       p_sabotage: w.problem !== null,
-      p_reason: w.problem, // LINE / Discord の通知に出る（例：レンズが隠されたか、真っ暗です）
+      p_reason: w.problem, // LINE の通知に出る（例：レンズが隠されたか、真っ暗です）
     })
     if (error) {
       setMessage('heartbeat エラー：' + error.message)

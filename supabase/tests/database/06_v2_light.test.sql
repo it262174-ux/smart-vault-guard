@@ -1,14 +1,14 @@
 -- ============================================================
 -- v2（かるい版）のテスト：PIN・管理者の ON/OFF・LINE 連携・ペアリング・アドバンス AI の学習
--- LINE や Discord には実際には送らない（送信待ちの列を確かめる。最後に rollback するので送られない）
+-- LINE には実際には送らない（送信待ちの列を確かめる。最後に rollback するので送られない）
 -- ============================================================
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(68);
+select plan(69);
 
 -- ---------- 準備（postgres として） ----------
 do $$ begin
-  delete from vault.secrets where name in ('discord_webhook_url', 'line_channel_token');
+  delete from vault.secrets where name in ('line_channel_token', 'line_to');
 exception when insufficient_privilege then
   raise notice 'vault.secrets を消す権限がありません';
 end $$;
@@ -17,7 +17,9 @@ delete from private.pin_attempts;
 delete from private.line_links;
 delete from private.line_link_codes;
 delete from private.pairing_codes;
-select vault.create_secret('https://discord.com/api/webhooks/123456/abcDEF_ghi-789', 'discord_webhook_url', 'pgTAP');
+-- 管理者の LINE（前の設定の line_to）。通知はここに届く
+select vault.create_secret('test-channel-token-0123456789abcdefghijklmnop', 'line_channel_token', 'pgTAP');
+select vault.create_secret('Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'line_to', 'pgTAP');
 
 create table public.t06_q as select coalesce(max(id), 0) as base from net.http_request_queue;
 create function public.t06_sent(p_like text) returns int language sql as $$
@@ -99,8 +101,10 @@ select is(public.t06_sent('%OFF になりました（テスト見張り1・管�
 -- ============================================================
 -- LINE
 -- ============================================================
-select is(private.send_line('x'), false, 'トークンがなければ送らない');
-select vault.create_secret('test-channel-token-0123456789abcdefghijklmnop', 'line_channel_token', 'pgTAP');
+select vault.update_secret((select id from vault.secrets where name = 'line_channel_token'), 'short');
+select is(private.send_line('x'), false, 'トークンの形がおかしければ送らない');
+select vault.update_secret((select id from vault.secrets where name = 'line_channel_token'), 'test-channel-token-0123456789abcdefghijklmnop');
+select vault.update_secret((select id from vault.secrets where name = 'line_to'), '');
 select is(private.send_line('x'), false, 'だれも連携していなければ送らない');
 
 set local role authenticated;
@@ -126,7 +130,7 @@ select is(public.t06_line_last() -> 'to', '["U0123456789abcdef0123456789abcdef"]
 select is(public.t06_sent('%コードが違います%'), 1, 'まちがったコードには「違います」と返す');
 select public.append_audit_log('THEFT', null, '00000000-0000-0000-0000-0000000006b1', '00000000-0000-0000-0000-0000000006a1', 'SYSTEM_ALERT', '{}'::jsonb, null);
 select ok(public.t06_line_last() -> 'messages' -> 0 ->> 'text' like '🚨 盗難の可能性：ノートPC（テスト見張り1）%', '盗難は LINE へ（** は外す）');
-select is(public.t06_sent('%盗難の可能性%'), 2, '盗難は LINE と Discord の両方へ');
+select is(public.t06_sent('%盗難の可能性%'), 1, '盗難は LINE に 1 回だけ');
 select is((select headers ->> 'Authorization' from net.http_request_queue where url like 'https://api.line.me/%' order by id desc limit 1),
   'Bearer test-channel-token-0123456789abcdefghijklmnop', 'トークンは Vault から読む');
 
@@ -144,6 +148,12 @@ set local role service_role;
 select public.line_link_with_code('Ufedcba9876543210fedcba9876543210', current_setting('t06.wrong')) from generate_series(1, 10);
 select is(public.line_link_with_code('Ufedcba9876543210fedcba9876543210', current_setting('t06.code')), 'expired', '10 回まちがえるとコードは使えなくなる');
 select is(public.line_unlink('U0123456789abcdef0123456789abcdef'), true, 'ブロックされたら連携を外す');
+reset role;
+select vault.update_secret((select id from vault.secrets where name = 'line_to'), 'Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+insert into private.line_links (line_user_id) values ('U0123456789abcdef0123456789abcdef'), ('Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+select is(private.line_recipients(), array['Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'U0123456789abcdef0123456789abcdef'],
+  'Vault の line_to と連携した人の両方へ（同じ人は 1 回だけ）');
+delete from private.line_links;
 
 -- ============================================================
 -- ペアリング

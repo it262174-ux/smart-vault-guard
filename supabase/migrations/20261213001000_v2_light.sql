@@ -6,6 +6,7 @@
 --   4. ペアリング（管理者がコードを出す → スマホでコードを入れるだけで見張り用になる）
 --   5. アドバンス AI（YOLO）を Colab でボタン 1 つで学習する
 -- 顔認証のテーブル・関数は消さない（古い記録とテストを壊さないため。画面からは使わない）
+-- 通知は LINE だけ（Discord は 20261207000900 で削除済み）。Vault の line_to（前の設定）の送り先もそのまま届く
 -- トークン・パスワードはこのファイルに書かない（Vault と Edge Function の Secrets に入れる）
 -- ============================================================
 
@@ -235,7 +236,8 @@ grant execute on function public.admin_set_guard_mode(uuid, boolean) to authenti
 
 -- ============================================================
 -- 3. LINE 通知
---   Vault：line_channel_token（チャネルアクセストークン）だけ。送り先は連携した人（最大 10 人）
+--   Vault：line_channel_token（チャネルアクセストークン）
+--   送り先：6 桁のコードで連携した人（line_links）＋ Vault の line_to（前の設定・任意）。合わせて 10 人まで
 --   無料プランは月 200 通まで（人数 × 回数）。超えると LINE が断る（料金はかからない）
 -- ============================================================
 create table private.line_links (
@@ -252,7 +254,51 @@ create table private.line_link_codes (
   tries      int not null default 0
 );
 
--- LINE に送る。p_to が null なら連携した全員へ
+-- Vault の line_to（カンマ区切り）。形のおかしい ID が 1 つでもあれば null（そのときは送らない）
+create or replace function private.line_vault_ids()
+returns text[]
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_to  text;
+  v_ids text[];
+begin
+  select s.decrypted_secret into v_to from vault.decrypted_secrets s where s.name = 'line_to' limit 1;
+  if v_to is null or btrim(v_to) = '' then
+    return '{}';
+  end if;
+  v_ids := regexp_split_to_array(btrim(v_to), '\s*,\s*');
+  if exists (select 1 from unnest(v_ids) u where u !~ '^U[0-9a-f]{32}$') then
+    return null;
+  end if;
+  return v_ids;
+end;
+$$;
+revoke all on function private.line_vault_ids() from public, anon, authenticated;
+
+-- 送り先の全員（line_to → 連携した順。重なりは 1 回だけ。10 人まで）。line_to がおかしければ null
+create or replace function private.line_recipients()
+returns text[]
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case when private.line_vault_ids() is null then null else coalesce((
+    select (array_agg(y.id order by y.o, y.ord))[1:10]
+      from (select distinct on (x.id) x.id, x.o, x.ord
+              from (select v.u as id, 0 as o, v.ord from unnest(private.line_vault_ids()) with ordinality v(u, ord)
+                    union all
+                    select l.line_user_id, 1, l.id from private.line_links l) x
+             order by x.id, x.o, x.ord) y), '{}') end
+$$;
+revoke all on function private.line_recipients() from public, anon, authenticated;
+
+-- LINE に送る。p_to が null なら送り先の全員へ（前の send_line(text) はこれに置きかえる）
+drop function if exists private.send_line(text);
 create or replace function private.send_line(p_text text, p_to text[] default null)
 returns boolean
 language plpgsql
@@ -267,7 +313,7 @@ begin
   if v_token is null or v_token !~ '^[A-Za-z0-9+/=._-]{30,}$' then
     return false;
   end if;
-  v_ids := coalesce(p_to, array(select l.line_user_id from private.line_links l order by l.id limit 10));
+  v_ids := coalesce(p_to, private.line_recipients());
   if coalesce(cardinality(v_ids), 0) = 0 or cardinality(v_ids) > 10
      or exists (select 1 from unnest(v_ids) u where u !~ '^U[0-9a-f]{32}$') then
     return false;
@@ -299,7 +345,7 @@ begin
   if private.app_role() <> 'admin' then
     raise exception '管理者だけが使えます' using errcode = '42501';
   end if;
-  if (select count(*) from private.line_links) >= 10 then
+  if coalesce(cardinality(private.line_recipients()), 0) >= 10 then
     raise exception 'LINE の連携は 10 人までです（先にだれかの連携を外してください）' using errcode = '54000';
   end if;
   insert into private.line_link_codes (id, code_hash, expires_at, tries)
@@ -342,7 +388,7 @@ begin
     perform private.send_line('コードが違います。管理画面に出ている 6 桁の数字を送ってください。', array[p_line_user_id]);
     return 'wrong';
   end if;
-  if (select count(*) from private.line_links) >= 10 then
+  if coalesce(cardinality(private.line_recipients()), 0) >= 10 then
     return 'full';
   end if;
 
@@ -387,6 +433,7 @@ begin
   return jsonb_build_object(
     'token', exists (select 1 from vault.decrypted_secrets s where s.name = 'line_channel_token'),
     'max', 10,
+    'vault_to', coalesce(cardinality(private.line_vault_ids()), 0), -- Vault の line_to で送っている人数
     'links', coalesce((select jsonb_agg(jsonb_build_object(
                 'id', l.id, 'label', 'LINE …' || right(l.line_user_id, 4), 'linked_at', l.linked_at) order by l.id)
               from private.line_links l), '[]'::jsonb));
@@ -412,7 +459,7 @@ $$;
 revoke all on function public.admin_line_unlink(bigint) from public, anon;
 grant execute on function public.admin_line_unlink(bigint) to authenticated;
 
--- 監査ログ → Discord と LINE の両方へ（設定されている方だけに届く）
+-- 監査ログ → LINE へ
 create or replace function private.notify_event()
 returns trigger
 language plpgsql
@@ -455,7 +502,6 @@ begin
     v_msg := v_msg || E'\n写真・記録は管理画面で確認してください → https://smart-vault-guard.web.app';
   end if;
   perform private.send_line(v_msg);
-  perform private.send_discord(v_msg);
   return null;
 exception when others then
   -- 通知に失敗しても、監査ログの記録は止めない
@@ -497,10 +543,10 @@ begin
     ) r on true
    where j.jobname like 'svg-%';
   return jsonb_build_object(
-    -- URL・トークンそのものは返さない（設定されているかどうかだけ）
-    'discord', exists (select 1 from vault.decrypted_secrets s where s.name = 'discord_webhook_url'),
-    'line', exists (select 1 from vault.decrypted_secrets s where s.name = 'line_channel_token'),
-    'line_links', (select count(*) from private.line_links),
+    -- トークンや ID そのものは返さない（届く人がいるかどうかと、人数だけ）
+    'line', exists (select 1 from vault.decrypted_secrets s where s.name = 'line_channel_token')
+            and coalesce(cardinality(private.line_recipients()), 0) > 0,
+    'line_links', coalesce(cardinality(private.line_recipients()), 0),
     'jobs', v_jobs);
 end;
 $$;
@@ -511,17 +557,12 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
-declare
-  v_line    boolean;
-  v_discord boolean;
 begin
   if private.app_role() <> 'admin' then
     raise exception 'テスト通知は管理者だけが送れます' using errcode = '42501';
   end if;
-  v_line := private.send_line('🔔 テスト通知です（Smart Vault Guard の管理画面から送信）');
-  v_discord := private.send_discord('🔔 テスト通知です（Smart Vault Guard の管理画面から送信）');
-  if not v_line and not v_discord then
-    raise exception '通知先がありません（LINE を連携するか、Vault に discord_webhook_url を入れてください）' using errcode = '55000';
+  if not private.send_line('🔔 テスト通知です（Smart Vault Guard の管理画面から送信）') then
+    raise exception '通知先がありません（「通知（LINE）」で LINE を連携してください）' using errcode = '55000';
   end if;
 end;
 $$;

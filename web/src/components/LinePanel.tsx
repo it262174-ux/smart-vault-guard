@@ -10,7 +10,7 @@ import { mmss, useCountdown } from './GuardAdmin'
 //   ③ 「連携しました」と返事が来たら完了（ここにも自動で出る）
 // ============================================================
 
-type LineStatus = { token: boolean; max: number; links: { id: number; label: string; linked_at: string }[] }
+type LineStatus = { token: boolean; max: number; vault_to?: number; links: { id: number; label: string; linked_at: string }[] }
 type Code = { code: string; expires_at: string; before: number } // before：コードを出したときの人数
 
 // LINE Official Account Manager の「友だち追加」URL（例：https://lin.ee/xxxx）。秘密ではないので GitHub の Variables に入れる
@@ -94,7 +94,8 @@ export function LinePanel({ role }: { role: 'admin' | 'teacher' }) {
       ) : (
         <>
           <p style={{ margin: 0 }}>
-            連携している LINE：<b>{linked.length}</b> / {st.max} 人
+            連携している LINE：<b>{linked.length + (st.vault_to ?? 0)}</b> / {st.max} 人
+            {(st.vault_to ?? 0) > 0 && <span className="muted small">（うち {st.vault_to} 人は Vault の line_to で設定）</span>}
           </p>
           {linked.length > 0 && (
             <table>
@@ -127,11 +128,11 @@ export function LinePanel({ role }: { role: 'admin' | 'teacher' }) {
 
           {isAdmin && !code && (
             <div className="row">
-              <button onClick={() => void createCode()} disabled={linked.length >= st.max}>
+              <button onClick={() => void createCode()} disabled={linked.length + (st.vault_to ?? 0) >= st.max}>
                 <Icon name="chain" size={16} />
                 LINE を連携する
               </button>
-              {linked.length > 0 && (
+              {linked.length + (st.vault_to ?? 0) > 0 && (
                 <button className="secondary" onClick={() => void sendTest()} disabled={sending}>
                   <Icon name="bell" size={16} />
                   {sending ? '送信中…' : 'テスト通知を送る'}
