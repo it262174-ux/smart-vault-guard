@@ -111,8 +111,8 @@ jobs:
       # LINE の Webhook と、アカウントを作る関数（どちらも自分で相手を確かめるので --no-verify-jwt）
       - name: Deploy Edge Functions
         run: |
-          supabase functions deploy line-webhook --no-verify-jwt --project-ref "$SUPABASE_PROJECT_ID"
-          supabase functions deploy accounts --no-verify-jwt --project-ref "$SUPABASE_PROJECT_ID"
+          supabase functions deploy line-webhook --no-verify-jwt --yes --project-ref "$SUPABASE_PROJECT_ID"
+          supabase functions deploy accounts --no-verify-jwt --yes --project-ref "$SUPABASE_PROJECT_ID"
 
   deploy-web:
     name: Deploy Web (Firebase Hosting)
