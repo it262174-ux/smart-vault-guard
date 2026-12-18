@@ -19,6 +19,6 @@
   },
   "homepage": "https://github.com/it262174-ux/smart-vault-guard#readme",
   "devDependencies": {
-    "supabase": "^3.5.0"
+    "supabase": "^3.6.0"
   }
 }
